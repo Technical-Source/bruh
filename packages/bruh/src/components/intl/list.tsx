@@ -81,7 +81,7 @@ export class BruhList extends BruhCustomElementBase<BruhListAttributes> {
       return <bdi lang={locale} dir={direction} role="list">{result}</bdi> as HTMLElement
     })
 
-    const shadowContent = bruhChildrenToNodes([this.#formatted])
+    const shadowContent = bruhChildrenToNodes(this.#formatted)
     this
       .attachShadow({ mode: "open" })
       .append(...shadowContent)

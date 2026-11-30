@@ -1,6 +1,6 @@
-import { r, type SourceNode } from "../reactive/index.mts"
+import { r, type Write } from "../reactive/index.mts"
 
-export const currentUrl = r() as SourceNode<URL>
+export const currentUrl = r() as Write<URL>
 
 const reflectUrl = () => {
   currentUrl.value = new URL(location.href)

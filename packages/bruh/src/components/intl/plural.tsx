@@ -38,8 +38,10 @@ type BruhPluralAttributes = {
   "trailing-zero-display"?: Intl.PluralRulesOptions["trailingZeroDisplay"]
 }
 
-const categories = ["zero", "one", "two", "few", "many", "other"] as const satisfies Intl.LDMLPluralRule[]
-
+/**
+ * Shows its child for the number's plural category, like `slot="one"`, falling back to `slot="other"`.
+ * A child for the exact number, like `slot="=0"`, comes before either
+ */
 export class BruhPlural extends BruhCustomElementBase<BruhPluralAttributes> {
   static observedAttributes = [
     "number",
@@ -98,14 +100,16 @@ export class BruhPlural extends BruhCustomElementBase<BruhPluralAttributes> {
           ? pluralRules.selectRange(numberToSelect.value as any as number, rangeEndNumberToSelect.value as any as number)
           : pluralRules.select(numberToSelect.value as any as number)
 
-      // Render nested slots for fallback (no correct fallback order)
-      return [...new Set([category, ...categories])]
-        .reduceRight<HTMLSlotElement>((fallback, category) =>
-          <slot name={category}>{fallback}</slot>
-        , undefined as any)
+      // An exact number's slot like "=0" first, then the category's, then "other" which every locale has
+      const number = Number(numberToSelect.value)
+      const exact = rangeEndNumberToSelect.value || Number.isNaN(number) ? [] : [`=${number}`]
+      return [...new Set([...exact, category, "other"])]
+        .reduceRight<HTMLSlotElement | undefined>((fallback, name) =>
+          <slot name={name}>{fallback}</slot> as HTMLSlotElement
+        , undefined)
     })
 
-    const shadowContent = bruhChildrenToNodes([this.#selected])
+    const shadowContent = bruhChildrenToNodes(this.#selected)
     this
       .attachShadow({ mode: "open" })
       .append(...shadowContent)

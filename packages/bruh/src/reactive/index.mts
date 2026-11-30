@@ -1,64 +1,397 @@
-import { attempt, isSameValueZero } from "../utils/index.mts"
+// Reactive values, their dependencies, and the lifetimes of effects.
 
-interface Observer {
-  weakRef: WeakRef<Observer>,
-  dependencies: Set<Reactive<unknown>>,
-  isDisposed: boolean,
-  markDirty: () => void
+/** A reactive value to read: tracked by `.value`, untracked by `.peek()` */
+export interface Read<T> {
+  readonly value: T
+  peek(): T
 }
 
-let currentObserver: Observer | undefined
-const observerStack: (Observer | undefined)[] = []
-
-const pushObserver = (next: Observer | undefined) => {
-  observerStack.push(currentObserver)
-  currentObserver = next
+/** A reactive value to read and write */
+export interface Write<T> extends Read<T> {
+  value: T
 }
 
-const popObserver = () => {
-  currentObserver = observerStack.pop()
+export type IsEqual<T> = {
+  bivarianceHack(a: T, b: T): boolean
+}["bivarianceHack"]
+
+export type Stop = () => void
+
+export type Cleanup = () => void
+
+type State = "fresh" | "stale" | "dirty" | "running" | "unchecked"
+
+//#region Reactive values
+
+// A computation's read of a source: in the computation's inputs in read order, and in the source's users while it's watched
+type Edge = {
+  source: Source<any> | Derived<any>
+  target: Derived<any> | Effect
+  // The source's revision when it was read
+  seen: number
+  next?: Edge
+  prevUser?: Edge
+  nextUser?: Edge
 }
 
-const trackWith = <T extends unknown>(observer: Observer | undefined, f: () => T): T => {
-  pushObserver(observer)
-  try {
-    return f()
-  }
-  finally {
-    popObserver()
-  }
-}
-
-export const untrack = <T extends unknown>(f: () => T): T => {
-  return trackWith(undefined, f)
-}
-
-const dirtyEffects = new Set<Effect>()
+// Counts writes, so a derived value nothing watches knows it's up to date if nothing was written since it checked
+let version = 0
+let batchDepth = 0
+// The computation collecting inputs now
+let observer: Derived<any> | Effect | undefined
+let queue: Effect[] = []
 let isFlushScheduled = false
 let isFlushing = false
+let isFlushDeferred = false
+let effectCount = 0
 
-const scheduleFlush = () => {
-  if (isFlushScheduled || isFlushing)
-    return
+const isSameValueZero = (a: unknown, b: unknown) =>
+  a === b || (a !== a && b !== b)
 
-  isFlushScheduled = true
-  queueMicrotask(flush)
+class Source<T> implements Write<T> {
+  cached: T
+  equal: IsEqual<T>
+  // Counts changes, so a reader can tell if this changed since it read it
+  revision = 0
+  users?: Edge
+
+  constructor(value: T, equal: IsEqual<T> = isSameValueZero) {
+    this.cached = value
+    this.equal = equal
+  }
+
+  peek() {
+    return this.cached
+  }
+
+  get value() {
+    if (observer)
+      connect(this, observer)
+    return this.cached
+  }
+
+  set value(value: T) {
+    if (this.equal(this.cached, value))
+      return
+    this.cached = value
+    this.revision++
+    version++
+    invalidate(this)
+  }
 }
 
+class Derived<T> implements Read<T> {
+  // The value, or the error its compute threw
+  cached: T = undefined as T
+  thrown = false
+  equal: IsEqual<T>
+  compute: () => T
+  revision = 0
+  users?: Edge
+  state: State = "dirty"
+  verified = -1
+  inputs?: Edge
+  cursor?: Edge
+
+  constructor(compute: () => T, equal: IsEqual<T> = isSameValueZero) {
+    this.compute = compute
+    this.equal = equal
+  }
+
+  peek() {
+    this.update()
+    if (this.thrown)
+      throw this.cached
+    return this.cached
+  }
+
+  get value() {
+    // Checked here too, so an up to date value is read without a call
+    if (this.verified !== version)
+      this.update()
+    if (observer)
+      connect(this, observer)
+    if (this.thrown)
+      throw this.cached
+    return this.cached
+  }
+
+  // Validate inputs before computing; equal results leave readers unchanged.
+  update() {
+    if (this.verified === version)
+      return
+    if (this.state === "running")
+      throw new Error("Cycle detected while computing a derived value")
+
+    // Writes while computing might not be reflected, so it checks again after one
+    const verified = version
+    // A watched value is up to date unless stale, and an unwatched one always checks its inputs
+    const mightHaveChanged = !this.users || this.state === "stale" || this.state === "unchecked"
+    if (this.state !== "dirty" && !(mightHaveChanged && inputChanged(this))) {
+      this.state = "fresh"
+      this.verified = verified
+      return
+    }
+
+    const previousObserver = observer
+    observer = this
+    this.cursor = undefined
+    this.state = "running"
+    try {
+      const value = this.compute()
+      // The first value is kept without comparing, as is one replacing an error
+      if (!this.revision || this.thrown || !this.equal(this.cached, value)) {
+        this.cached = value
+        this.thrown = false
+        this.revision++
+      }
+    }
+    // An error is a change too, rethrown to readers until an input changes and it computes again
+    catch (error) {
+      this.cached = error as T
+      this.thrown = true
+      this.revision++
+    }
+    finally {
+      disconnectUnread(this)
+      observer = previousObserver
+      // A write while computing might have been to something it read, so then it checks its inputs again when next read
+      // Unlike an invalidated (stale) value, an unchecked one must still pass future invalidations to its readers.
+      this.state = version === verified ? "fresh" : "unchecked"
+      this.verified = verified
+    }
+  }
+}
+
+class Effect {
+  callback: () => void | Cleanup
+  cleanup?: Cleanup
+  state: State = "dirty"
+  isStopped = false
+  order = ++effectCount
+  inputs?: Edge
+  cursor?: Edge
+
+  constructor(run: () => void | Cleanup) {
+    this.callback = run
+  }
+
+  update(rethrow = false) {
+    if (this.isStopped)
+      return
+    const isDirty = this.state === "dirty" || inputChanged(this)
+    this.state = "fresh"
+    if (!isDirty)
+      return
+
+    this.cleanUp()
+    // Its cleanup might have stopped it
+    if (this.isStopped)
+      return
+
+    const previousObserver = observer
+    observer = this
+    this.cursor = undefined
+    try {
+      const cleanup = this.callback()
+      if (typeof cleanup === "function")
+        this.cleanup = cleanup
+    }
+    catch (error) {
+      if (rethrow)
+        throw error
+      report(error)
+    }
+    finally {
+      observer = previousObserver
+      // It might have stopped itself while running, even from inside a derived value it read, after which it read more
+      if (this.isStopped)
+        this.disconnect()
+      else
+        disconnectUnread(this)
+    }
+  }
+
+  cleanUp() {
+    const { cleanup } = this
+    this.cleanup = undefined
+    if (cleanup)
+      try {
+        untrack(cleanup)
+      }
+      catch (error) {
+        report(error)
+      }
+  }
+
+  stop() {
+    if (this.isStopped)
+      return
+    this.isStopped = true
+    // Reads for the rest of a run that stopped itself aren't tracked
+    if (observer === this)
+      observer = undefined
+    this.disconnect()
+  }
+
+  disconnect() {
+    for (let edge = this.inputs; edge; edge = edge.next)
+      unsubscribe(edge)
+    this.inputs = this.cursor = undefined
+    this.cleanUp()
+  }
+
+  schedule() {
+    queue.push(this)
+    if (!isFlushScheduled && !isFlushing) {
+      isFlushScheduled = true
+      queueMicrotask(flush)
+    }
+  }
+}
+
+//#endregion
+
+//#region Dependency tracking
+
+// Records the observer's read of a source, reusing last run's edge when it's the same read in the same order
+const connect = (source: Source<any> | Derived<any>, target: Derived<any> | Effect) => {
+  const previous = target.cursor
+  if (previous?.source === source)
+    return
+
+  let edge = previous ? previous.next : target.inputs
+  if (edge?.source !== source) {
+    edge = { source, target, seen: source.revision, next: edge }
+    if (previous)
+      previous.next = edge
+    else
+      target.inputs = edge
+    if (isWatched(target))
+      subscribe(edge)
+  }
+  edge.seen = source.revision
+  target.cursor = edge
+}
+
+// Drops the inputs after the cursor, which weren't read this run
+const disconnectUnread = (target: Derived<any> | Effect) => {
+  const { cursor } = target
+  let unused = cursor ? cursor.next : target.inputs
+  if (cursor)
+    cursor.next = undefined
+  else
+    target.inputs = undefined
+  if (isWatched(target))
+    for (; unused; unused = unused.next)
+      unsubscribe(unused)
+}
+
+
+// Effects, and derived values something watches, subscribe to their inputs; the rest check them when read
+const isWatched = (target: Derived<any> | Effect) =>
+  target instanceof Effect || target.users !== undefined
+
+const subscribe = (edge: Edge) => {
+  const { source } = edge
+  // A derived value watched for the first time subscribes to its own inputs
+  if (!source.users && source instanceof Derived)
+    for (let input = source.inputs; input; input = input.next)
+      subscribe(input)
+  edge.nextUser = source.users
+  if (source.users)
+    source.users.prevUser = edge
+  source.users = edge
+}
+
+const unsubscribe = (edge: Edge) => {
+  const { source } = edge
+  if (edge.prevUser)
+    edge.prevUser.nextUser = edge.nextUser
+  else
+    source.users = edge.nextUser
+  if (edge.nextUser)
+    edge.nextUser.prevUser = edge.prevUser
+  edge.prevUser = edge.nextUser = undefined
+  // Once nothing watches a derived value, it stops watching its inputs, and checks them when read instead
+  if (!source.users && source instanceof Derived)
+    for (let input = source.inputs; input; input = input.next)
+      unsubscribe(input)
+}
+
+// Marks everything reading a written source stale, down to the effects, which are queued
+const invalidate = (source: Source<any> | Derived<any>) => {
+  const stack: (Source<any> | Derived<any>)[] = [source]
+  let node: Source<any> | Derived<any> | undefined
+  while ((node = stack.pop()))
+    for (let edge = node.users; edge; edge = edge.nextUser) {
+      const { target } = edge
+      if (target.state === "stale" || target.state === "dirty")
+        continue
+      // One that's computing now read this before the write: it marks itself stale once done (so a read of itself
+      // while computing is still a cycle), and what reads it is marked now
+      if (target.state !== "running")
+        target.state = "stale"
+      if (target instanceof Effect)
+        target.schedule()
+      else
+        stack.push(target)
+    }
+}
+
+// Checks inputs in read order, bringing derived ones up to date before comparing revisions
+const inputChanged = (target: Derived<any> | Effect) => {
+  for (let edge = target.inputs; edge; edge = edge.next) {
+    const { source } = edge
+    if (source instanceof Derived)
+      source.update()
+    if (source.revision !== edge.seen)
+      return true
+  }
+  return false
+}
+
+//#endregion
+
+//#region Scheduling and subscriptions
+
+// Errors aren't swallowed, but reported like uncaught ones, once each (a derived value's error is rethrown to every reader)
+const reportedErrors = new WeakSet<object>()
+
+const report = (error: unknown) => {
+  if (typeof error === "object" && error !== null) {
+    if (reportedErrors.has(error))
+      return
+    reportedErrors.add(error)
+  }
+  if (typeof reportError === "function")
+    reportError(error)
+  else
+    console.error(error)
+}
+
+// An effect runs before the ones made after it, like the ones its own earlier runs made
+const byCreation = (a: Effect, b: Effect) => a.order - b.order
+
+/**
+ * Runs pending effects now, rather than in a microtask (or once the outermost batch ends, inside of one)
+ */
 export const flush = () => {
+  if (batchDepth) {
+    isFlushDeferred = true
+    return
+  }
   if (isFlushing)
     return
 
   isFlushing = true
   isFlushScheduled = false
-
   try {
-    while (dirtyEffects.size) {
-      const wave = [...dirtyEffects]
-      dirtyEffects.clear()
+    while (queue.length) {
+      const wave = queue.sort(byCreation)
+      queue = []
       for (const effect of wave)
-        if (!effect.isDisposed)
-          effect.run()
+        effect.update()
     }
   }
   finally {
@@ -66,484 +399,323 @@ export const flush = () => {
   }
 }
 
-type StopReacting = () => void
-
-export type NonReactive<T = unknown> = T extends Reactive<any> ? never : T
-
-export type MaybeReactive<T> = Reactive<T> | NonReactive<T>
-
-export type NestedReactive<T extends NonReactive> = Reactive<T | NestedReactive<T>>
-
-export type IsEqual<T> = {
-  bivarianceHack(a: T, b: T): boolean
-}["bivarianceHack"]
-
-export type SourceOptions<T> = {
-  isEqual?: IsEqual<T>
-}
-
-export type DerivativeOptions<T> = {
-  memoKey?: () => unknown,
-  isEqual?: IsEqual<T>
-}
-
-export type ReadonlyReactive<T> = {
-  readonly value: T,
-  peek(): T
-}
-
-export type WritableReactive<T> = {
-  value: T,
-  peek(): T
-}
-
-export type SourceNode<T>     = Reactive<T> & WritableReactive<T>
-export type DerivativeNode<T> = Reactive<T> & ReadonlyReactive<T>
-
-export type ReactiveContext = {
-  readonly isTracking: boolean,
-  readonly dependencies: ReadonlyArray<Reactive<unknown>>,
-  readonly stackDepth: number
-}
-
-export class Reactive<T> {
-  static get context(): ReactiveContext {
-    return {
-      isTracking: currentObserver !== undefined,
-      dependencies: currentObserver ? [...currentObserver.dependencies] : [],
-      stackDepth: observerStack.length
+/**
+ * Runs `f`, deferring explicit flushes until the outermost batch ends
+ */
+export const batch = <T,>(f: () => T): T => {
+  batchDepth++
+  try {
+    return f()
+  }
+  finally {
+    if (!--batchDepth && isFlushDeferred) {
+      isFlushDeferred = false
+      flush()
     }
   }
+}
 
-  #value: T
-  #getter?: () => T
-  #memoKey?: () => unknown
-  #lastMemoKey?: unknown
-  #isEqual: IsEqual<T> = isSameValueZero
-  #dependencies = new Set<Reactive<unknown>>()
-  #observers = new Set<WeakRef<Observer>>()
-  #isDirty = false
-  #isComputing = false
+/**
+ * Runs `f` without tracking what it reads
+ */
+export const untrack = <T,>(f: () => T): T => {
+  const previous = observer
+  observer = undefined
+  try {
+    return f()
+  }
+  finally {
+    observer = previous
+  }
+}
 
-  #ownObserver: Observer
+/**
+ * Runs `run` in a microtask, and again whenever what it read changes, until stopped. It can return a cleanup,
+ * run before its next run and when it stops. Errors they throw are reported
+ */
+const effect = (run: () => void | Cleanup): Stop => {
+  const made = new Effect(run)
+  made.schedule()
+  return () => made.stop()
+}
 
-  private constructor(
-    options: (
-      {
-        value: T
-      } |
-      {
-        memoKey?: () => unknown,
-        getter: () => T
-      }
-    ) & {
-      isEqual?: IsEqual<T>
-    }
-  ) {
-    this.#ownObserver = {
-      dependencies: this.#dependencies,
-      isDisposed: false,
-      weakRef: undefined!,
-      markDirty: () => {
-        if (this.#isDirty)
-          return
+/**
+ * Like `effect`, but run now, so what it makes is there right away (an error it throws now is thrown, and stops it)
+ */
+export const effectNow = (run: () => void | Cleanup): Stop => {
+  const made = new Effect(run)
+  try {
+    made.update(true)
+  }
+  catch (error) {
+    made.stop()
+    throw error
+  }
+  return () => made.stop()
+}
 
-        this.#isDirty = true
-        this.#markObserversDirty()
-      }
-    }
-    this.#ownObserver.weakRef = new WeakRef(this.#ownObserver)
+/**
+ * Like `effect`, but subscribed to `sources` now, so it only runs once one of them changes after this call
+ */
+export const effectOnChange = (sources: Iterable<Read<unknown>>, run: () => void | Cleanup): Stop => {
+  const made = new Effect(run)
+  made.state = "fresh"
+  const previous = observer
+  observer = made
+  try {
+    for (const source of sources)
+      touch(source as Source<unknown> | Derived<unknown>)
+  }
+  finally {
+    observer = previous
+  }
+  return () => made.stop()
+}
 
-    if ("getter" in options) {
-      this.#memoKey = options.memoKey
-      this.#getter = options.getter
-      this.#isDirty = true
-      this.#value = undefined as T
-    }
-    else {
-      this.#value = options.value
-    }
+// A tracked read that doesn't throw
+const touch = (source: Read<unknown>) => {
+  if (source instanceof Derived)
+    source.update()
+  if (observer)
+    connect(source as Source<unknown> | Derived<unknown>, observer)
+}
 
-    if (options.isEqual)
-      this.#isEqual = options.isEqual
+export const isReactive = (x: unknown): x is Read<unknown> =>
+  x instanceof Source || x instanceof Derived
+
+/**
+ * The error a derived value's compute threw, which `.value` and `.peek()` rethrow until it computes again, without tracking
+ */
+export const errorOf = (x: Read<unknown>): unknown => {
+  if (!(x instanceof Derived))
+    return undefined
+  x.update()
+  return x.thrown ? x.cached : undefined
+}
+
+//#endregion
+
+//#region Ownership
+
+// Scopes own resources independently of the dependency graph, and dispose them newest first.
+
+// Stands for the scope of an effect's run until something asks for it, so a run that makes nothing pays nothing
+const unmade = Symbol("unmade scope")
+
+// The current scope, if any
+let current: Scope | typeof unmade | undefined
+
+/**
+ * Owns what's made while it's current (effects from `watch`, child scopes, and anything given to `own`), to stop
+ * it all at once. Child scopes can end earlier without ending their parent
+ */
+export class Scope {
+  #owned?: Set<Stop>
+  #release?: Stop
+  #isDisposed = false
+  #controller?: AbortController
+
+  /**
+   * @param parent the scope this one is disposed with: the current one by default, and none for `null`
+   */
+  constructor(parent: Scope | null | undefined = getScope()) {
+    if (parent)
+      this.#release = parent.own(() => this.dispose())
   }
 
-  static source<T>(value: T, options?: SourceOptions<T>): SourceNode<T> {
-    return new Reactive({
-      value,
-      isEqual: options?.isEqual
-    })
-  }
-
-  static derived<T>(getter: () => T, options?: DerivativeOptions<T>): DerivativeNode<T> {
-    const result = new Reactive({
-      getter,
-      memoKey: options?.memoKey,
-      isEqual: options?.isEqual
-    })
-    result.#compute()
-    return result
-  }
-
-  peek() {
-    if (this.#isDirty)
-      this.#compute()
-
-    return this.#value
-  }
-
-  get value() {
-    this.#trackAccess()
-
-    return this.peek()
-  }
-
-  set value(next: T) {
-    if (this.#getter)
-      throw new Error("Reactive value is readonly")
-
-    if (this.#isEqual(this.#value, next))
-      return
-
-    this.#value = next
-    this.#markObserversDirty()
+  get isDisposed() {
+    return this.#isDisposed
   }
 
   /**
-   * @internal
+   * Aborted once this scope is disposed, for whatever takes a signal (a fetch, a listener, a lock). In a `watch`
+   * run, `getScope()!.signal` is aborted when the run is superseded or stopped
    */
-  removeObserver(observer: Observer) {
-    this.#observers.delete(observer.weakRef)
-  }
-
-  #trackAccess() {
-    if (!currentObserver)
-      return
-
-    this.#observers.add(currentObserver.weakRef)
-    currentObserver.dependencies.add(this)
-  }
-
-  #markObserversDirty() {
-    for (const ref of this.#observers) {
-      const observer = ref.deref()
-      if (observer)
-        observer.markDirty()
-      else
-        this.#observers.delete(ref)
+  get signal(): AbortSignal {
+    if (!this.#controller) {
+      this.#controller = new AbortController()
+      if (this.#isDisposed)
+        this.#controller.abort()
     }
+    return this.#controller.signal
   }
 
-  #clearDependencies() {
-    for (const dependency of this.#dependencies)
-      dependency.removeObserver(this.#ownObserver)
-
-    this.#dependencies.clear()
-  }
-
-  #compute() {
-    if (!this.#getter || !this.#isDirty)
-      return
-
-    if (this.#isComputing)
-      throw new Error("Cycle detected while computing derivation")
-
-    this.#isComputing = true
-    this.#isDirty = false
-    this.#clearDependencies()
-
-    try {
-      if (this.#memoKey) {
-        const key = trackWith(this.#ownObserver, this.#memoKey)
-        if (isSameValueZero(key, this.#lastMemoKey))
-          return
-        this.#lastMemoKey = key
-      }
-
-      const next = trackWith(this.#ownObserver, this.#getter)
-      const changed = !this.#isEqual(this.#value, next)
-      if (changed)
-        this.#value = next
+  /**
+   * Calls `stop` once this scope is disposed (or now, if it already is)
+   * @returns a function that calls `stop` early instead, once
+   */
+  own(stop: Stop): Stop {
+    if (this.#isDisposed) {
+      untrack(stop)
+      return () => {}
     }
-    catch (e) {
-      console.error(e)
+    const once = () => {
+      if (this.#owned?.delete(once))
+        untrack(stop)
     }
-    finally {
-      this.#isComputing = false
-    }
-  }
-}
-
-type Cleanup = () => void
-
-const activeEffects = new Set<Effect>()
-
-class Effect implements Observer {
-  weakRef = new WeakRef(this)
-  dependencies = new Set<Reactive<unknown>>()
-  isDisposed = false
-
-  #f: () => void | Cleanup
-  #cleanup?: () => void
-
-  constructor(f: () => void | Cleanup) {
-    this.#f = f
-
-    activeEffects.add(this)
-
-    this.markDirty()
+    this.#owned ??= new Set()
+    this.#owned.add(once)
+    return once
   }
 
-  markDirty() {
-    if (this.isDisposed)
-      return
-
-    dirtyEffects.add(this)
-    scheduleFlush()
-  }
-
-  run() {
-    if (this.isDisposed)
-      return
-
-    if (this.#cleanup) {
-      attempt(this.#cleanup)
-      this.#cleanup = undefined
-    }
-
-    for (const dependency of this.dependencies)
-      dependency.removeObserver(this)
-    this.dependencies.clear()
-
-    const result = trackWith(this, () => attempt(this.#f))
-    if (typeof result === "function")
-      this.#cleanup = result
-  }
-
+  /**
+   * Stops everything this scope owns, newest first
+   */
   dispose() {
-    if (this.isDisposed)
+    if (this.#isDisposed)
       return
+    this.#isDisposed = true
+    this.#release?.()
+    this.#controller?.abort()
+    // Each stop forgets itself as it runs
+    for (const stop of [...this.#owned ?? []].reverse())
+      try {
+        stop()
+      }
+      catch (error) {
+        report(error)
+      }
+  }
 
-    this.isDisposed = true
-
-    activeEffects.delete(this)
-
-    dirtyEffects.delete(this)
-
-    if (this.#cleanup)
-      attempt(this.#cleanup)
-
-    for (const dependency of this.dependencies)
-      dependency.removeObserver(this)
-    this.dependencies.clear()
+  /** `using scope = new Scope()` disposes it at the end of the block */
+  [Symbol.dispose]() {
+    this.dispose()
   }
 }
 
-type WatchOptionsAuto = {
+/**
+ * The scope that what's made now belongs to, if any
+ */
+export const getScope = (): Scope | undefined => {
+  if (current === unmade)
+    current = new Scope(null)
+  return current
 }
 
-type WatchOptionsExplicit = {
-  skipFirst?: boolean
+/**
+ * Runs `f` with `scope` as the current one (or none)
+ */
+export const runIn = <T,>(scope: Scope | undefined, f: () => T): T => {
+  const previous = current
+  current = scope
+  try {
+    return f()
+  }
+  finally {
+    current = previous
+  }
 }
 
-type Watch = {
-  /**
-   * Auto-tracking effect: tracks all .value reads in the callback
-   */
-  (f: () => void | Cleanup, options?: WatchOptionsAuto): StopReacting
-
-  /**
-   * Explicit dependency effect: tracks only the specified dependencies,
-   * runs the callback untracked when any dependency changes
-   */
-  <Dependencies extends ReadonlyArray<Reactive<unknown>>>(
-    dependencies: Dependencies | (() => Dependencies),
-    f: () => void | Cleanup,
-    options?: WatchOptionsExplicit
-  ): StopReacting
-}
-
-export const watch: Watch = <
-  Dependencies extends ReadonlyArray<Reactive<unknown>>
->(
-  fOrDependencies: (() => void | Cleanup) | Dependencies | (() => Dependencies),
-  fOrOptions?: (() => void | Cleanup) | WatchOptionsAuto,
-  options?: WatchOptionsExplicit
-): StopReacting => {
-  // Auto-tracking mode: watch(f) or watch(f, options)
-  if (typeof fOrDependencies === "function" && (fOrOptions === undefined || typeof fOrOptions !== "function")) {
-    const f = fOrDependencies as () => void | Cleanup
-    const options = fOrOptions
-
-    const effect = new Effect(f)
+/**
+ * Runs an effect's `f` with a scope of its own, made once something asks for one, and returns its cleanup, which then
+ * disposes that scope too
+ */
+const runOwning = (f: () => void | Cleanup): void | Cleanup => {
+  const previous = current
+  current = unmade
+  try {
+    const cleanup = f()
+    const scope = madeByRun()
+    if (!scope)
+      return cleanup
     return () => {
-      effect.dispose()
+      try {
+        if (typeof cleanup === "function")
+          cleanup()
+      }
+      finally {
+        scope.dispose()
+      }
     }
   }
-
-  // Explicit dependencies mode: watch(dependencies, f, options?)
-  const dependenciesOrGet = fOrDependencies as Dependencies | (() => Dependencies)
-  const f = fOrOptions as () => void | Cleanup
-
-  let isFirst = true
-  const effect = new Effect(() => {
-    const dependencies =
-      typeof dependenciesOrGet === "function"
-        ? untrack(dependenciesOrGet)
-        : dependenciesOrGet
-    for (const dependency of dependencies)
-      dependency.value
-
-    if (isFirst) {
-      isFirst = false
-      if (options?.skipFirst)
-        return
-    }
-
-    return untrack(f)
-  })
-  return () => {
-    effect.dispose()
+  catch (error) {
+    madeByRun()?.dispose()
+    throw error
+  }
+  finally {
+    current = previous
   }
 }
 
-type R = {
-  /**
-   * A derived node with auto-tracking
-   */
-  <T>(
-    f: () => T,
-    options?: DerivativeOptions<T>
-  ): DerivativeNode<T>
+// The scope the current run made, if it asked for one
+const madeByRun = () =>
+  current instanceof Scope ? current : undefined
 
-  /**
-   * A derived node with explicit dependencies:
-   * tracks only the specified dependencies, runs the getter untracked
-   */
-  <T, Dependencies extends ReadonlyArray<Reactive<unknown>>>(
-    dependencies: Dependencies | (() => Dependencies),
-    f: () => T,
-    options?: DerivativeOptions<T>
-  ): DerivativeNode<T>
-
-  /**
-   * An initially undefined source node
-   */
-  <T>(): SourceNode<T | undefined>
-
-  /**
-   * A source node
-   */
-  <T>(value: T, options?: SourceOptions<T>): SourceNode<T>
-}
 /**
- * A convenient wrapper for Reactive
+ * Gives `stop` to the current scope, if any, and returns it either way (as the early stop, in a scope)
  */
-export const r: R = <T extends unknown, Dependencies extends ReadonlyArray<Reactive<unknown>>>(
-  xOrFOrDependencies?: T | (() => T) | Dependencies | (() => Dependencies),
-  optionsOrF?: SourceOptions<T> | DerivativeOptions<T> | (() => T),
-  options?: DerivativeOptions<T>
-) => {
-  // r(dependencies, f) or r(() => dependencies, f) - explicit dependency mode
-  const isExplicit =
-    (Array.isArray(xOrFOrDependencies) || typeof xOrFOrDependencies === "function") &&
-    typeof optionsOrF === "function"
+export const own = (stop: Stop): Stop =>
+  getScope()?.own(stop) ?? stop
 
-  if (isExplicit) {
-    const dependenciesOrGet = xOrFOrDependencies as Dependencies | (() => Dependencies)
-    const f = optionsOrF
+//#endregion
 
-    return Reactive.derived(() => {
-      const dependencies =
-      typeof dependenciesOrGet === "function"
-        ? untrack(dependenciesOrGet)
-        : dependenciesOrGet
-      for (const dependency of dependencies)
-        dependency.value
+//#region Public helpers
 
-      return untrack(f)
-    }, options)
-  }
-  else {
-    const options = optionsOrF as SourceOptions<T> | DerivativeOptions<T>
+export type NonReactive<T = unknown> = T extends Read<any> ? never : T
 
-    // r(f) - auto-tracking derived
-    if (typeof xOrFOrDependencies === "function") {
-      const f = xOrFOrDependencies as () => T
+export type MaybeReactive<T> = Read<T> | NonReactive<T>
 
-      return Reactive.derived(f, options as DerivativeOptions<T>)
-    }
-
-    // r() or r(value) - source node
-    const x = xOrFOrDependencies as T
-
-    return Reactive.source(x, options as SourceOptions<T>)
-  }
+export type ReactiveOptions<T> = {
+  /** Whether a new value is the same as the last, so that nothing changes (SameValueZero by default) */
+  isEqual?: IsEqual<T>
 }
 
-export const getValue = <T extends unknown>(x: MaybeReactive<T>) =>
-  x instanceof Reactive
-    ? x.value
-    : x
+type Dependencies = Iterable<Read<unknown>> | (() => Iterable<Read<unknown>>)
 
-type ReactiveDo = {
-  /**
-   * Calls the given function with the reactive's value whenever it changes
-   * @returns a function that stops the reactions
-   */
-  <T>(
-    reactive: Reactive<T>,
-    f: (value: T) => unknown
-  ): StopReacting
+// Dependencies given by a function are found untracked
+const getDependencies = (dependencies: Dependencies) =>
+  typeof dependencies === "function" ? untrack(dependencies) : dependencies
 
-  /**
-   * Calls the given function with the value once
-   */
-  <T>(
-    value: NonReactive<T>,
-    f: (value: NonReactive<T>) => unknown
-  ): undefined
-
-  /**
-   * If the value is not reactive, it calls the given function with that value once.
-   * If it is a reactive value, it calls the given function with the reactive's value whenever it changes.
-   * @returns a function that stops the reactions, if the value is reactive
-   */
-  <T>(
-    x: MaybeReactive<T>,
-    f: (value: T) => unknown
-  ): StopReacting | undefined
+// Reads only the dependencies, and runs `f` untracked
+const explicit = <T,>(dependencies: Dependencies, f: () => T) => () => {
+  for (const dependency of getDependencies(dependencies))
+    touch(dependency)
+  return untrack(f)
 }
+
+/** A derived value, computing `f` when read, tracking what it reads */
+export function r<T>(f: () => T, options?: ReactiveOptions<T>): Read<T>
+/** A derived value, tracking only the listed dependencies, and computing `f` untracked */
+export function r<T>(dependencies: Dependencies, f: () => T, options?: ReactiveOptions<T>): Read<T>
+/** An initially undefined source */
+export function r<T>(): Write<T | undefined>
+/** A source */
+export function r<T>(value: T, options?: ReactiveOptions<T>): Write<T>
+export function r<T>(
+  value?: T | (() => T) | Dependencies,
+  computeOrOptions?: ReactiveOptions<T> | (() => T),
+  options?: ReactiveOptions<T>
+): Read<T | undefined> {
+  if (typeof computeOrOptions === "function")
+    return new Derived(explicit(value as Dependencies, computeOrOptions), options?.isEqual)
+  if (typeof value === "function")
+    return new Derived(value as () => T, computeOrOptions?.isEqual)
+  return new Source(value as T, computeOrOptions?.isEqual)
+}
+
 /**
- * Do something with a value, updating if it is reactive
+ * Runs `f` in a microtask, and again whenever what it read changes, until stopped (or its scope is disposed).
+ * `f` can return a cleanup, run before its next run and when it stops, along with what the run made in a scope of its own
+ * (like what `getScope()` or a rendered view owned). Errors they throw are reported
+ * @returns a function that stops it
  */
-export const reactiveDo: ReactiveDo = <T extends unknown>(
-  x: MaybeReactive<T>,
-  f: (value: T) => unknown
-): any => {
-  if (x instanceof Reactive)
-    return watch(() => {
-      const value = x.value
-      untrack(() => f(value))
-    })
+export function watch(f: () => void | Cleanup): Stop
+/**
+ * Like `watch(f)`, but only the listed dependencies are tracked, and `f` runs untracked.
+ * With `skipFirst`, it's subscribed right away, and only runs once a dependency changes after this call
+ */
+export function watch(dependencies: Dependencies, f: () => void | Cleanup, options?: { skipFirst?: boolean }): Stop
+export function watch(
+  fOrDependencies: (() => void | Cleanup) | Dependencies,
+  f?: () => void | Cleanup,
+  options?: { skipFirst?: boolean }
+): Stop {
+  if (!f)
+    return own(effect(() => runOwning(fOrDependencies as () => void | Cleanup)))
 
-  f(x)
+  const dependencies = fOrDependencies as Dependencies
+  const run = explicit(dependencies, () => runOwning(f))
+  return own(options?.skipFirst ? effectOnChange(getDependencies(dependencies), run) : effect(run))
 }
 
-const flatCache = new WeakMap<Reactive<unknown>, Reactive<unknown>>()
-
-export const flat = <T extends unknown>(nested: NestedReactive<T>): Reactive<T> => {
-  const cached = flatCache.get(nested)
-  if (cached)
-    return cached as Reactive<T>
-
-  const derived = r(() => {
-    let cursor: unknown = nested.value
-    while (cursor instanceof Reactive)
-      cursor = cursor.value
-    return cursor as T
-  })
-
-  flatCache.set(nested, derived)
-  return derived
-}
+//#endregion

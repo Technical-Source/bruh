@@ -1,5 +1,5 @@
 /** @jsxImportSource bruh/server */
-import { describe, bench } from "vitest"
+import { describe, test } from "vitest"
 import {
   applyStyles,
   applyClasses,
@@ -151,55 +151,59 @@ describe("Server DOM", () => {
     { document: smallDeferredDocument, name: "small deferred" },
     { document: bigDocument, name: "big" },
   ])("$name document", ({ document }) => {
-    describe("string", () => {
-      bench("sync", () => {
-        document.toString()
-      })
+    test("string", async ({ bench }) => {
+      await bench.compare(
+        bench("sync", () => {
+          document.toString()
+        }),
 
-      bench("async", async () => {
-        await document.toStringPromise()
-      })
+        bench("async", async () => {
+          await document.toStringPromise()
+        })
+      )
     })
 
-    describe("Stream", () => {
-      bench("ReadableStream.from() with TextEncoderStream", async () => {
-        const stream =
+    test("Stream", async ({ bench }) => {
+      await bench.compare(
+        bench("ReadableStream.from() with TextEncoderStream", async () => {
+          const stream =
+            // @ts-ignore
+            ReadableStream.from(document)
+              .pipeThrough(new TextEncoderStream())
+
+          for await (const _ of stream) {}
+        }),
+
+        bench("Document toStream()", async () => {
+          const stream = document.toStream()
+
           // @ts-ignore
-          ReadableStream.from(document)
-            .pipeThrough(new TextEncoderStream())
+          for await (const _ of stream) {}
+        }),
 
-        for await (const _ of stream) {}
-      })
+        bench("node Readable stream", async () => {
+          const asyncIterator = document[Symbol.asyncIterator]()
+          const stream = new Readable({
+            async read() {
+              const { value, done } = await asyncIterator.next()
+              if (done) {
+                this.push(null)
+                return
+              }
 
-      bench("Document toStream()", async () => {
-        const stream = document.toStream()
-
-        // @ts-ignore
-        for await (const _ of stream) {}
-      })
-
-      bench("node Readable stream", async () => {
-        const asyncIterator = document[Symbol.asyncIterator]()
-        const stream = new Readable({
-          async read() {
-            const { value, done } = await asyncIterator.next()
-            if (done) {
-              this.push(null)
-              return
+              this.push(value)
             }
+          })
 
-            this.push(value)
-          }
+          for await (const _ of stream) {}
+        }),
+
+        bench("node Readable.from()", async () => {
+          const stream = Readable.from(document)
+
+          for await (const _ of stream) {}
         })
-
-        for await (const _ of stream) {}
-      })
-
-      bench("node Readable.from()", async () => {
-        const stream = Readable.from(document)
-
-        for await (const _ of stream) {}
-      })
+      )
     })
   })
 })

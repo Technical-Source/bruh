@@ -1,23 +1,23 @@
-import sharp from "sharp"
+import sharp, { type Metadata, type Sharp } from "sharp"
 import { readdir, writeFile } from "node:fs/promises"
 import { extname, join } from "node:path"
 
-const avif = async (filePath: string, sharpInstance: sharp.Sharp) =>
+const avif = async (filePath: string, sharpInstance: Sharp) =>
   sharpInstance
     .avif({  })
     .toFile(`${filePath}.avif`)
 
-const webp = async (filePath: string, sharpInstance: sharp.Sharp) =>
+const webp = async (filePath: string, sharpInstance: Sharp) =>
   sharpInstance
     .webp({  })
     .toFile(`${filePath}.webp`)
 
 // Low Quality Image Placeholder inline css for the <img> style attribute
-const json = async (filePath: string, sharpInstance: sharp.Sharp) => {
+const json = async (filePath: string, sharpInstance: Sharp) => {
   const imageManifest: {
-    format: sharp.Metadata["format"]
-    width: sharp.Metadata["width"]
-    height: sharp.Metadata["height"]
+    format: Metadata["format"]
+    width: Metadata["width"]
+    height: Metadata["height"]
     lqip: string
   } = {} as any
 

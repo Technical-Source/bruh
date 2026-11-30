@@ -1,23 +1,15 @@
+import type * as Shared from "./types.mts"
+import type { MaybePromise, LikelyAsString, LikelyAsAbsent } from "./types.mts"
+import { HTMLNamespace, namespaceForTag } from "html-info"
 import type {
-  PropertyWiseOr,
-  MaybePromise,
-  LikelyAsString,
-  LikelyAsAbsent,
-  LikelyAsBoolean
-} from "./types.mts"
-import type { PropertiesHyphen as Styles } from "csstype"
-import type {
+  ElementType,
+
   HTMLTag,
   SVGTag,
   MathMLTag,
 
   Namespace,
-  HTMLNamespace,
-  SVGNamespace,
-  MathMLNamespace,
-
-  ElementToEventMap,
-  ElementToAttributes
+  NamespaceForTag
 } from "html-info"
 import { makePromiseQueue } from "../utils/index.mts"
 
@@ -32,75 +24,28 @@ export type BruhChild =
   | Promise<BruhChild>
   | Iterable<BruhChild>
   | AsyncIterable<BruhChild>
+  | (() => BruhChild)
 
-export type StylesToApply = {
-  [Property in keyof Styles]: MaybePromise<Styles[Property] | LikelyAsAbsent>
-}
-
-export interface ClassesToApply {
-  [className: string]: MaybePromise<LikelyAsBoolean>
-}
+// Props where a value can be a promise, shared with the browser (where it can be reactive instead)
+export type StylesToApply  = Shared.StylesToApply<"server">
+export type ClassesToApply = Shared.ClassesToApply<"server">
+export type BruhOptions<
+  Target extends Element = Element,
+  NS     extends string  = Namespace
+> = Shared.BruhOptions<Target, NS>
 
 export type AttributesToApply<
   Name extends string,
   NS   extends Namespace = HTMLNamespace
-> = {
-  [Attribute in keyof ElementToAttributes<Name, NS>]?:
-    MaybePromise<ElementToAttributes<Name, NS>[Attribute] | LikelyAsBoolean>
-}
-
-type EventMapToListenerProps<EventMap> = {
-  [E in ((keyof EventMap) & string) as `on${E}`]:
-    string
-}
-
-type AttributeMapToProps<AttributeMap> = {
-  [Attribute in keyof AttributeMap]:
-    MaybePromise<AttributeMap[Attribute] | LikelyAsBoolean>
-    | ( Attribute extends "style"
-        ? StylesToApply
-      : Attribute extends "class"
-        ? ClassesToApply
-      : never
-    )
-}
-
-export interface BruhOptions {
-  namespace?: Namespace
-}
-
-interface BaseBruhProps {
-  bruh?:  BruhOptions,
-  children?: BruhChild
-}
+> = Shared.AttributesToApply<"server", Name, NS>
 
 export type BruhProps<
-  Name extends string,
-  NS   extends string = HTMLNamespace
->
-  = BaseBruhProps
-  & (
-    NS extends HTMLNamespace
-      ? { bruh?: { namespace?:  HTMLNamespace } }
-      : { bruh: { namespace: NS } }
-  )
-  & Partial<
-    EventMapToListenerProps<ElementToEventMap<Name, NS>> &
-    AttributeMapToProps<ElementToAttributes<Name, NS>>
-  >
+  Name   extends string,
+  NS     extends string  = HTMLNamespace,
+  Target extends Element = ElementType<Name, NS>
+> = Shared.BruhProps<"server", BruhChild, Name, NS, Target>
 
-export type   HTMLTagToBruhProps = { [Name in   HTMLTag]: BruhProps<Name,   HTMLNamespace> }
-export type    SVGTagToBruhProps = { [Name in    SVGTag]: BruhProps<Name,    SVGNamespace> }
-export type MathMLTagToBruhProps = { [Name in MathMLTag]: BruhProps<Name, MathMLNamespace> }
-
-export type TagToBruhProps =
-  PropertyWiseOr<
-    HTMLTagToBruhProps,
-    PropertyWiseOr<
-      SVGTagToBruhProps,
-      MathMLTagToBruhProps
-    >
-  >
+export type TagToBruhProps = Shared.TagToBruhProps<"server", BruhChild>
 
 export namespace JSX {
   /** @see https://www.typescriptlang.org/docs/handbook/jsx.html#children-type-checking */
@@ -156,11 +101,10 @@ const escapeForElement = (x: LikelyAsString) =>
 
 // https://html.spec.whatwg.org/multipage/syntax.html#raw-text-elements (script and style)
 // https://html.spec.whatwg.org/multipage/scripting.html#restrictions-for-contents-of-script-elements
+// As \u003C, which is the same character inside a string of JavaScript and of JSON alike (\x3C isn't JSON),
+// so a script of data, like JSON-LD, still parses
 const escapeForScript = (x: LikelyAsString) =>
-  (x + "")
-    .replace(/<!--/g, "\\x3C!--")
-    .replace(/<script/g, "\\x3Cscript")
-    .replace(/<\/script/g, "\\x3C/script")
+  (x + "").replace(/<(?=!--|\/?script)/gi, "\\u003C")
 
 const escapeForStyle = (x: LikelyAsString) =>
   (x + "")
@@ -170,10 +114,10 @@ const escapeForStyle = (x: LikelyAsString) =>
 
 // https://html.spec.whatwg.org/multipage/syntax.html#syntax-attribute-value
 const escapeForDoubleQuotedAttributeReplacer = (match: string) => match === "&" ? "&amp;" : "&quot;"
-const escapeForDoubleQuotedAttribute = (x: LikelyAsString) =>
+const escapeForDoubleQuotedAttribute = (x: unknown) =>
   (x + "").replace(/[&"]/g, escapeForDoubleQuotedAttributeReplacer)
 
-type Attributes = Partial<Record<string, MaybePromise<LikelyAsString | LikelyAsBoolean>>>
+type Attributes = Record<string, unknown>
 
 // https://html.spec.whatwg.org/multipage/syntax.html#attributes-2
 function * attributesToIterator(attributes: Attributes): IterableIterator<string> {
@@ -301,19 +245,21 @@ export class MetaElement<
   [isMetaElement] = true
 
   name: Name
-  attributes: AttributesToApply<Name, NS> = {}
+  attributes: Attributes = {}
   children: Array<BruhChild> = []
 
   #isRawTextOnly
   #escape
 
-  constructor(name: Name) {
+  constructor(name: Name, namespace: Namespace = namespaceForTag(name)) {
     this.name = name
-    this.#isRawTextOnly = name === "script" || name === "style"
+    // SVG's script and style are parsed like other foreign elements
+    const isHTML = namespace === HTMLNamespace
+    this.#isRawTextOnly = isHTML && (name === "script" || name === "style")
     this.#escape
-      = name === "script" ? escapeForScript
-      : name === "style"  ? escapeForStyle
-                          : escapeForElement
+      = isHTML && name === "script" ? escapeForScript
+      : isHTML && name === "style"  ? escapeForStyle
+                                    : escapeForElement
   }
 
   * #childChunks(children: Iterable<BruhChild>): IterableIterator<string> {
@@ -329,6 +275,9 @@ export class MetaElement<
         else
           yield `<!--${child}-->`
       }
+      // A function child (a view in the browser) is just its result here
+      else if (typeof child === "function")
+        yield* this.#childChunks([child()])
       else if (typeof child === "object") {
         if (!this.#isRawTextOnly && isMetaNode in child)
           yield* child
@@ -359,6 +308,8 @@ export class MetaElement<
         else
           yield `<!--${child}-->`
       }
+      else if (typeof child === "function")
+        yield* this.#asyncChildChunks([child()])
       else if (typeof child === "object") {
         if (!this.#isRawTextOnly && isMetaNode in child)
           yield* child
@@ -375,7 +326,7 @@ export class MetaElement<
   * [Symbol.iterator](): IterableIterator<string> {
     // https://html.spec.whatwg.org/multipage/syntax.html#syntax-start-tag
     yield `<${this.name}`
-    yield* attributesToIterator(this.attributes as Attributes)
+    yield* attributesToIterator(this.attributes)
     yield ">"
     if (isVoidElement(this.name))
       return
@@ -389,7 +340,7 @@ export class MetaElement<
   async * [Symbol.asyncIterator](): AsyncIterableIterator<string> {
     // https://html.spec.whatwg.org/multipage/syntax.html#syntax-start-tag
     yield `<${this.name}`
-    yield* attributesToAsyncIterator(this.attributes as Attributes)
+    yield* attributesToAsyncIterator(this.attributes)
     yield ">"
     if (isVoidElement(this.name))
       return
@@ -429,11 +380,9 @@ export class MetaRawString extends String {
 
 //#region Meta element helper functions e.g. applyAttributes()
 
-type ElementWithStyle = MetaElement<string, HTMLNamespace | SVGNamespace | MathMLNamespace>
-
 // Merge style rules with an object
 export const applyStyles = (
-  element: ElementWithStyle,
+  element: { attributes: Attributes },
   styles:  StylesToApply
 ) => {
   // TODO handle promises
@@ -466,7 +415,7 @@ export const applyStyles = (
 
 // Merge classes with an object mapping from class names to booleans
 export const applyClasses = (
-  element: MetaElement<string, Namespace>,
+  element: { attributes: Attributes },
   classes: ClassesToApply
 ) => {
   // TODO handle promises
@@ -518,47 +467,11 @@ export const t = (textContent: MaybePromise<LikelyAsString>) =>
 
 export const jsx: {
   /**
-   * Create an HTML element
-   */
-  <
-    Name extends HTMLTag
-  >(
-    name: Name,
-    props: HTMLTagToBruhProps[Name],
-    key?: string
-  ):
-    MetaElement<Name, HTMLNamespace>
-
-  /**
-   * Create an SVG element
-   */
-  <
-    Name extends SVGTag
-  >(
-    name: Name,
-    props: SVGTagToBruhProps[Name],
-    key?: string
-  ):
-    MetaElement<Name, SVGNamespace>
-
-  /**
-   * Create a MathML element
-   */
-    <
-    Name extends MathMLTag
-  >(
-    name: Name,
-    props: MathMLTagToBruhProps[Name],
-    key?: string
-  ):
-    MetaElement<Name, MathMLNamespace>
-
-  /**
-   * Create an element
+   * Create an element, in its name's namespace unless `bruh.namespace` says otherwise, like SVG's `a`
    */
   <
     Name extends string,
-    NS   extends Namespace = HTMLNamespace
+    NS   extends Namespace = NamespaceForTag<Name>
   >(
     name: Name,
     props: BruhProps<Name, NS>,
@@ -604,14 +517,12 @@ export const jsx: {
   const props = props_ as BruhProps<Name, NS>
 
   // Extract explicit options from the bruh prop
-  let options: BruhOptions = {}
+  let options: BruhOptions<ElementType<Name, NS>, NS> = {}
   if (typeof props.bruh === "object" && !(props.bruh instanceof Promise)) {
     options = props.bruh
     delete props.bruh
   }
-  // const { namespace } = options
-
-  const element = new MetaElement<Name, NS>(name)
+  const element = new MetaElement<Name, NS>(name, options.namespace)
 
   if ("children" in props) {
     if (Array.isArray(props.children))

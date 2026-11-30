@@ -1,5 +1,5 @@
-import { type SourceNode, r } from "../reactive/index.mts";
-import { attempt } from "../utils/index.mts";
+import { type Write, r, getScope, runIn } from "../reactive/index.mts"
+import { attempt } from "../utils/index.mts"
 
 export class CustomElement extends HTMLElement {
   // https://html.spec.whatwg.org/multipage/custom-elements.html#element-definition
@@ -97,9 +97,9 @@ export class BruhCustomElementBase<
 
   bruh = {
     attributes: {} as {
-      [A in (keyof Attributes & string)]: SourceNode<Attributes[A] | undefined>
+      [A in (keyof Attributes & string)]: Write<Attributes[A] | undefined>
     }
-  };
+  }
 
   #setBruhAttribute<A extends keyof Attributes & string>(
     name: A,
@@ -134,18 +134,20 @@ export class BruhCustomElementBase<
     this.#setBruhAttribute(name, newValue)
   }
 
-  #mounted = false;
+  // Where it was made (like in JSX), to mount in that scope rather than wherever it's connected
+  #scope = getScope()
+  #mounted = false
   /**
    * Overrides must call `super.connectedCallback()`
    */
   connectedCallback() {
     if (this.#mounted) return
-    this.mountedCallback?.()
     this.#mounted = true
+    runIn(this.#scope, () => this.mountedCallback?.())
   }
 
   /**
-   * Called when the element is first connected to a document
+   * Called when the element is first connected to a document, in the scope it was made in (if any)
    */
   mountedCallback?(): void
 }

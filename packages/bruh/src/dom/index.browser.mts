@@ -1,12 +1,8 @@
-import { reactiveDo, flat, watch } from "../reactive/index.mts"
-import { Reactive, type MaybeReactive, type NestedReactive } from "../reactive/index.mts"
-import type {
-  PropertyWiseOr,
-  LikelyAsString,
-  LikelyAsAbsent,
-  LikelyAsBoolean
-} from "./types.mts"
-import type { PropertiesHyphen as Styles } from "csstype"
+import { isReactive, untrack, getScope, runIn, Scope, type Read, type MaybeReactive, type Stop } from "../reactive/index.mts"
+import { effectNow, effectOnChange } from "../reactive/index.mts"
+import type * as Shared from "./types.mts"
+import type { LikelyAsString, LikelyAsAbsent } from "./types.mts"
+import { HTMLNamespace, namespaceForTag } from "html-info"
 import type {
   ElementType,
 
@@ -15,13 +11,10 @@ import type {
   MathMLTag,
 
   Namespace,
-  HTMLNamespace,
-  SVGNamespace,
-  MathMLNamespace,
-
-  ElementToEventMap,
-  ElementToAttributes
+  NamespaceForTag
 } from "html-info"
+
+//#region Types
 
 export type TerminalBruhChild =
   | Node
@@ -37,79 +30,36 @@ export type TerminalBruhChildOutputNode<Child extends TerminalBruhChild>
     ? Comment
   : Node
 
+/**
+ * A child: a node, text, nothing (a comment), an iterable of children, a keyed list, or either of the two that update in
+ * place: a reactive value, or a function of what it reads (whose rendering is owned, and disposed with the next one)
+ */
 export type BruhChild =
-  | MaybeReactive<TerminalBruhChild>
+  | TerminalBruhChild
   | Iterable<BruhChild>
-  | NestedReactive<TerminalBruhChild | Iterable<BruhChild>>
+  | Read<BruhChild>
+  | (() => BruhChild)
 
-export type StylesToApply = {
-  [Property in keyof Styles]: MaybeReactive<Styles[Property] | LikelyAsAbsent>
-}
-
-export interface ClassesToApply {
-  [className: string]: MaybeReactive<LikelyAsBoolean>
-}
+// Props where a value can be reactive, shared with the server (where it can be a promise instead)
+export type StylesToApply  = Shared.StylesToApply<"browser">
+export type ClassesToApply = Shared.ClassesToApply<"browser">
+export type BruhOptions<
+  Target extends Element = Element,
+  NS     extends string  = Namespace
+> = Shared.BruhOptions<Target, NS>
 
 export type AttributesToApply<
   Name extends string,
   NS   extends Namespace = HTMLNamespace
-> = {
-  [Attribute in keyof ElementToAttributes<Name, NS>]?:
-    MaybeReactive<ElementToAttributes<Name, NS>[Attribute] | LikelyAsBoolean>
-}
-
-type EventMapToListenerProps<EventMap> = {
-  [E in ((keyof EventMap) & string) as `on${E}`]:
-    (event: EventMap[E]) => void
-}
-
-type AttributeMapToProps<AttributeMap> = {
-  [Attribute in keyof AttributeMap]:
-    MaybeReactive<AttributeMap[Attribute] | LikelyAsBoolean>
-    | ( Attribute extends "style"
-        ? StylesToApply
-      : Attribute extends "class"
-        ? ClassesToApply
-      : never
-    )
-}
-
-export interface BruhOptions {
-  namespace?: Namespace
-}
-
-interface BaseBruhProps {
-  bruh?:  BruhOptions,
-  children?: BruhChild
-}
+> = Shared.AttributesToApply<"browser", Name, NS>
 
 export type BruhProps<
-  Name extends string,
-  NS   extends string = HTMLNamespace
->
-  = BaseBruhProps
-  & (
-    NS extends HTMLNamespace
-      ? { bruh?: { namespace?:  HTMLNamespace } }
-      : { bruh: { namespace: NS } }
-  )
-  & Partial<
-    EventMapToListenerProps<ElementToEventMap<Name, NS>> &
-    AttributeMapToProps<ElementToAttributes<Name, NS>>
-  >
+  Name   extends string,
+  NS     extends string  = HTMLNamespace,
+  Target extends Element = ElementType<Name, NS>
+> = Shared.BruhProps<"browser", BruhChild, Name, NS, Target>
 
-export type   HTMLTagToBruhProps = { [Name in   HTMLTag]: BruhProps<Name,   HTMLNamespace> }
-export type    SVGTagToBruhProps = { [Name in    SVGTag]: BruhProps<Name,    SVGNamespace> }
-export type MathMLTagToBruhProps = { [Name in MathMLTag]: BruhProps<Name, MathMLNamespace> }
-
-export type TagToBruhProps =
-  PropertyWiseOr<
-    HTMLTagToBruhProps,
-    PropertyWiseOr<
-      SVGTagToBruhProps,
-      MathMLTagToBruhProps
-    >
-  >
+export type TagToBruhProps = Shared.TagToBruhProps<"browser", BruhChild>
 
 export namespace JSX {
   /** @see https://www.typescriptlang.org/docs/handbook/jsx.html#children-type-checking */
@@ -122,6 +72,55 @@ export namespace JSX {
 
   export type ElementType = HTMLTag | SVGTag | MathMLTag | ((props: any) => Element)
 }
+
+//#endregion
+
+//#region Lifetimes
+
+// A binding made outside of any scope stops once its node is garbage
+const unownedBindings = new FinalizationRegistry<Stop>(stop => {
+  stop()
+})
+
+/**
+ * Holds a node for a binding: strongly in a scope, where the scope's disposal stops the binding, and weakly outside of
+ * one, where the binding stops once the node is garbage (so a detached node that's still referenced keeps updating).
+ * No closure made alongside may refer to the node, as closures share what they capture, or it's never garbage
+ * @returns the node, while it's held
+ */
+const hold = <N extends object>(node: N, stop: () => void): () => N | undefined => {
+  let strong: N | undefined
+  let weak: WeakRef<N> | undefined
+  if (getScope())
+    strong = node
+  else {
+    weak = new WeakRef(node)
+    unownedBindings.register(node, stop)
+  }
+  return () => strong ?? weak!.deref()
+}
+
+/**
+ * Applies `update(node, value)` now, and whenever the reactive value changes until it's stopped (with its scope, or once
+ * the node is garbage outside of one)
+ */
+const bind = <N extends object, T>(node: N, reactive: Read<T>, update: (node: N, value: T) => void) => {
+  update(node, reactive.peek())
+  let stop: Stop
+  const held = hold(node, () => stop())
+  stop = effectOnChange([reactive], () => {
+    const node = held()
+    if (node)
+      update(node, reactive.value)
+    else
+      stop()
+  })
+  getScope()?.own(stop)
+}
+
+//#endregion
+
+//#region Children to nodes
 
 // Coerces input into a DOM node, if it isn't already one
 const terminalBruhChildToNode: {
@@ -144,141 +143,229 @@ const isBruhIterable = (x: unknown): x is Iterable<BruhChild> =>
   !(x instanceof Node) &&
   Symbol.iterator in x
 
-export const ownedReactivesSymbol = Symbol.for("bruh owned reactives")
+// The items of an iterable child, as one flat list
+function * flatten(children: Iterable<BruhChild>): IterableIterator<BruhChild> {
+  for (const child of children)
+    if (isBruhIterable(child))
+      yield* flatten(child)
+    else
+      yield child
+}
 
-declare global {
-  interface Node {
-    [ownedReactivesSymbol]?: Set<Reactive<unknown>>
+// Not in every version of TypeScript's DOM types yet
+type MovingParentNode = ParentNode & { moveBefore(node: Node, child: Node | null): void }
+
+// Moving keeps a node's state, like focus, and a custom element isn't disconnected and connected again, where `moveBefore()` is supported
+const canMove = "moveBefore" in Element.prototype
+
+// A rendered child can grow or shrink between these nodes without changing its identity.
+type RenderedChild = {
+  first: ChildNode
+  last: ChildNode
+  dispose?: Stop
+}
+
+function * nodesBetween({ first, last }: RenderedChild): IterableIterator<ChildNode> {
+  for (let node = first;;) {
+    const next = node.nextSibling
+    yield node
+    if (node === last) return
+    node = next!
   }
 }
 
-// Auto-swapping single reactive node
-const reactiveTerminalBruhChildToNode: {
-  <Child extends TerminalBruhChild>(child: Reactive<Child>): TerminalBruhChildOutputNode<Child>
-} = (child: Reactive<TerminalBruhChild>): any => {
-  const node = terminalBruhChildToNode(child.peek())
-
-  let ownedReactives = node[ownedReactivesSymbol] ??= new Set()
-  ownedReactives.add(child)
-
-  let nodeWeakRef = new WeakRef(node)
-
-  const stopReacting = watch([child], () => {
-    const node = nodeWeakRef.deref()
-
-    // Stop swapping if no longer possible
-    if (!node) {
-      stopReacting()
-      return
+// Place a live span without detaching it first. Adjacent spans are skipped by the caller.
+const placeBefore = (child: RenderedChild, parent: ParentNode, before: ChildNode) => {
+  for (const node of nodesBetween(child)) {
+    if (canMove && node.parentNode === parent) {
+      try {
+        (parent as MovingParentNode).moveBefore(node, before)
+        continue
+      }
+      catch {} // A move between documents can still require insertion.
     }
-    if (!node.parentNode) {
-      console.warn("Node has no parent to swap within", { node, child })
-      return
-    }
-
-    const oldNode = node as typeof node & ChildNode
-    const child_ = child as Reactive<BruhChild>
-
-    ownedReactives.delete(child)
-
-    // If an iterable now, stop swapping, then switch to reactive iterable swapping
-    if (isBruhIterable(child.value)) {
-      stopReacting()
-      const nodes = reactiveIterableBruhChildToNodes(child_ as Reactive<Iterable<BruhChild>>)
-      oldNode.replaceWith(...nodes)
-    }
-    // Normal swap
-    else {
-      const node = terminalBruhChildToNode(child.value)
-      ownedReactives = node[ownedReactivesSymbol] ??= new Set()
-      ownedReactives.add(child)
-      nodeWeakRef = new WeakRef(node)
-      oldNode.replaceWith(node)
-    }
-  }, { skipFirst: true })
-
-  return node
+    parent.insertBefore(node, before)
+  }
 }
 
-// Auto-swapping reactive iterable of nodes
-function * reactiveIterableBruhChildToNodes(child: Reactive<Iterable<BruhChild>>): IterableIterator<Node> {
-  // Markers owned by the swapper here itself, so that
-  // the values in the iterable can be swapped separately
-  const first = document.createComment("[")
-  const last  = document.createComment("]")
+// A live fragment retains children between updates. Moving a child
+// preserves both its nodes and the resources made while rendering it.
+class LiveFragment {
+  readonly end: Comment
+  readonly owner: Scope | undefined
+  rendering?: Scope
+  children = new Map<unknown, RenderedChild>()
 
-  let ownedReactives = first[ownedReactivesSymbol] ??= new Set()
-  ownedReactives.add(child)
+  constructor(end: Comment, owner: Scope | undefined) {
+    this.end = end
+    this.owner = owner
+  }
 
-  let firstWeakRef = new WeakRef(first)
-  let lastWeakRef  = new WeakRef(last)
-
-  const stopReacting = watch([child], () => {
-    const first = firstWeakRef.deref()
-    const last  = lastWeakRef.deref()
-
-    // Stop swapping if there is no parent to swap within
-    if (!first || !last) {
-      stopReacting()
-      return
+  // Commit a successful rendering before releasing the previous run's resources.
+  update(get: () => unknown, parent: ParentNode) {
+    const next = this.owner && new Scope(this.owner)
+    try {
+      runIn(next, () => {
+        let value = get()
+        while (isReactive(value))
+          value = value.value
+        this.replaceChildren(value, parent)
+      })
     }
-    if (!first.parentNode || !last.parentNode) {
-      console.warn("Node range has no parent to swap within", { first, last, child })
-      return
+    catch (error) {
+      next?.dispose()
+      throw error
     }
+    this.rendering?.dispose()
+    this.rendering = next
+  }
 
-    const child_ = child as Reactive<BruhChild>
-
-    // Make a range starting after the first marker
-    const range = document.createRange()
-    range.setStartAfter(first)
-
-    // Normal swap, replacing content between the first and last markers
-    if (isBruhIterable(child.value)) {
-      range.setEndBefore(last)
-      range.deleteContents()
-      first.after(...bruhChildrenToNodes(child.value))
+  replaceChildren(value: unknown, parent: ParentNode) {
+    const { end } = this
+    if (this.children.size === 1 && isText(value)) {
+      const [key, child] = this.children.entries().next().value!
+      if (isText(key)) {
+        child.first.textContent = value + ""
+        this.children.delete(key)
+        this.children.set(value, child)
+        return
+      }
     }
-    // Switch to single swapping node by replacing everything
-    else {
-      ownedReactives.delete(child)
-
-      stopReacting()
-      range.setEndAfter(last)
-      range.deleteContents()
-      first.replaceWith(reactiveTerminalBruhChildToNode(child_ as Reactive<TerminalBruhChild>))
+    const items = isBruhIterable(value) ? flatten(value) : [value as BruhChild]
+    const next = new Map<unknown, RenderedChild>()
+    try {
+      for (const item of items) {
+        let key: unknown = item
+        // Repeated values render independently; a DOM node can only be in one place.
+        if (next.has(key)) {
+          if (item instanceof Node)
+            throw new Error("The same node twice", { cause: item })
+          key = {}
+        }
+        next.set(key, this.children.get(key) ?? this.render(item))
+      }
     }
-  }, { skipFirst: true })
+    catch (error) {
+      for (const [key, child] of next)
+        if (!this.children.has(key)) child.dispose?.()
+      throw error
+    }
+    for (const [key, child] of this.children)
+      if (!next.has(key)) {
+        for (const node of nodesBetween(child)) node.remove()
+        child.dispose?.()
+      }
 
-  yield first
-  yield* bruhChildrenToNodes(child.peek())
-  yield last
+    // Where insertion loses focus, leave its child in place and move the others around it.
+    const children = [...next.values()]
+    const focused = !canMove && document.activeElement
+    const pinned = focused && children.find(child => [...nodesBetween(child)].some(node => node.contains(focused)))
+    let before: ChildNode = end
+    for (let i = children.length - 1; i >= 0; i--) {
+      const child = children[i]!
+      if (child !== pinned && child.last.nextSibling !== before)
+        placeBefore(child, parent, before)
+      before = child.first
+    }
+    this.children = next
+  }
+
+  // Terminal children need no scope; functions and reactive children can make resources.
+  render(item: BruhChild) {
+    const renders = typeof item === "function" || isReactive(item)
+    const scope = this.owner && renders ? new Scope(this.owner) : undefined
+    let nodes: ChildNode[]
+    try {
+      nodes = runIn(scope, () => untrack(() => [...bruhChildrenToNodes(item)])) as ChildNode[]
+    }
+    catch (error) {
+      scope?.dispose()
+      throw error
+    }
+    return { first: nodes[0]!, last: nodes.at(-1)!, dispose: scope && (() => scope.dispose()) }
+  }
+
+  dispose() {
+    this.rendering?.dispose()
+    for (const child of this.children.values())
+      child.dispose?.()
+  }
 }
 
-// Processes bruh children into an iterable of DOM nodes
-// Reactive values are automatically replaced, so the output must be placed into a parent node
-// before any top level (after flattening iterables) reactions run
-export function * bruhChildrenToNodes(children: Iterable<BruhChild>): IterableIterator<Node> {
-  const partiallyFlattened =
-    Array.isArray(children)
-      ? children.flat<BruhChild, number>(Infinity)
-      : children
+// The markers keep their fragment alive. An unowned effect holds its marker weakly,
+// so a detached tree can be collected without its subscriptions keeping it alive.
+const fragments = new WeakMap<Comment, LiveFragment>()
 
-  for (const child of partiallyFlattened) {
-    if (!(child instanceof Reactive)) {
-      if (isBruhIterable(child))
-        yield* bruhChildrenToNodes(child)
-      else
-        yield terminalBruhChildToNode(child)
-    }
-    else {
-      const flattened = flat(child as NestedReactive<Iterable<BruhChild> | TerminalBruhChild>)
+const isText = (value: unknown) =>
+  typeof value === "string" || typeof value === "number" || typeof value === "bigint"
 
-      if (isBruhIterable(flattened.peek()))
-        yield* reactiveIterableBruhChildToNodes(flattened as Reactive<Iterable<BruhChild>>)
-      else
-        yield reactiveTerminalBruhChildToNode(flattened as Reactive<TerminalBruhChild>)
+// Subscribe through the start marker, held weakly outside a scope. The markers retain
+// the fragment's state; the subscription must not capture that state or keep its DOM alive.
+const renderReactive = (get: () => unknown): ChildNode[] => {
+  const owner = getScope()
+  const start = document.createComment("[")
+  // Rendered into a fragment at first, from which the caller takes the nodes
+  const fragment = document.createDocumentFragment()
+  fragment.append(start, document.createComment("]"))
+  fragments.set(start, new LiveFragment(start.nextSibling as Comment, owner))
+
+  // Unset if the first rendering throws, which stops the effect already, while the markers may be collected later
+  let stop: Stop | undefined
+  const held = hold(start, () => stop?.())
+  stop = effectNow(() => {
+    const start = held()
+    const fragment = start && fragments.get(start)!
+    const parent = start?.parentNode
+    if (!fragment || !parent || fragment.end.parentNode !== parent) {
+      stop!()
+      fragment?.dispose()
+      return
     }
+    fragment.update(get, parent)
+  })
+  // The renderings and items belong to the owner, so they go with it
+  owner?.own(stop)
+
+  return [...fragment.childNodes] as ChildNode[]
+}
+
+/**
+ * Makes bruh children into DOM nodes, like a fragment (an array), a reactive value, or a single child outside of JSX.
+ * Reactive ones and functions are rendered between markers, and updated in place whenever what they read changes
+ */
+export function * bruhChildrenToNodes(children: BruhChild): IterableIterator<Node> {
+  if (isBruhIterable(children)) {
+    for (const child of flatten(children))
+      yield* bruhChildrenToNodes(child)
+    return
+  }
+
+  if (isReactive(children))
+    yield* renderReactive(() => children.value)
+  else if (typeof children === "function")
+    yield* renderReactive(children)
+  else
+    yield terminalBruhChildToNode(children)
+}
+
+/**
+ * Renders into the container (replacing its children) in a scope of its own, inside the current one if any
+ * @returns a function that stops everything rendered from updating, leaving it as it is
+ */
+export const mount = (container: ParentNode, render: () => BruhChild) => {
+  const scope = new Scope()
+  try {
+    runIn(scope, () => {
+      container.replaceChildren(...bruhChildrenToNodes(render()))
+    })
+  }
+  catch (error) {
+    scope.dispose()
+    throw error
+  }
+
+  return () => {
+    scope.dispose()
   }
 }
 
@@ -293,6 +380,18 @@ const isElementWithStyle = <T extends Element>(element: T): element is (T & Elem
   // @ts-ignore
   element.style instanceof CSSStyleDeclaration
 
+// Applies a potentially reactive value now, and whenever it changes
+const applyReactive = <E extends Element, T>(
+  element: E,
+  maybeReactive: MaybeReactive<T>,
+  apply: (element: E, value: T) => void
+) => {
+  if (isReactive(maybeReactive))
+    bind(element, maybeReactive as Read<T>, apply)
+  else
+    apply(element, maybeReactive)
+}
+
 /**
  * Style attribute rules from an object with
  * potentially reactive and/or set as absent values
@@ -301,28 +400,15 @@ export const applyStyles = <E extends ElementWithStyle>(
   element: E,
   styles:  StylesToApply
 ) => {
-  const ownedReactives = element[ownedReactivesSymbol] ??= new Set()
-  let elementWeakRef = new WeakRef(element)
-
-  for (const property in styles) {
-    const property_ = property as keyof StylesToApply
-    const maybeReactive = styles[property_]
-    if (maybeReactive instanceof Reactive)
-      ownedReactives.add(maybeReactive)
-
-    const stopReacting = reactiveDo(maybeReactive, value => {
-      const element = elementWeakRef.deref()
-      if (!element) {
-        stopReacting?.()
-        return
-      }
-
+  // As plain values, since indexing by any property is a union of every property's type, which is slow to check
+  const values: { [property: string]: MaybeReactive<unknown> } = styles
+  for (const property in values)
+    applyReactive(element, values[property], (element, value) => {
       if (value != null && typeof value !== "boolean")
         element.style.setProperty   (property, value + "")
       else
         element.style.removeProperty(property)
     })
-  }
 }
 
 /**
@@ -333,25 +419,11 @@ export const applyClasses = (
   element: Element,
   classes: ClassesToApply
 ) => {
-  const ownedReactives = element[ownedReactivesSymbol] ??= new Set()
-  let elementWeakRef = new WeakRef(element)
-
-  for (const name in classes) {
-    const maybeReactive = classes[name]
-    if (maybeReactive instanceof Reactive)
-      ownedReactives.add(maybeReactive)
-
-    const stopReacting = reactiveDo(maybeReactive, value => {
-      const element = elementWeakRef.deref()
-      if (!element) {
-        stopReacting?.()
-        return
-      }
-
+  for (const name in classes)
+    applyReactive(element, classes[name], (element, value) => {
       // without coercing to a boolean, `undefined` would toggle instead of forcing removal
       element.classList.toggle(name, value === true)
     })
-  }
 }
 
 /**
@@ -365,56 +437,34 @@ export const applyAttributes = <
   element:    ElementType<Name, NS>,
   attributes: AttributesToApply<Name, NS>
 ) => {
-  const ownedReactives = element[ownedReactivesSymbol] ??= new Set()
-  let elementWeakRef = new WeakRef(element)
-
-  for (const name in attributes) {
-    const maybeReactive = attributes[name]
-    if (maybeReactive instanceof Reactive)
-      ownedReactives.add(maybeReactive)
-
-    const stopReacting = reactiveDo<ElementToAttributes<Name, NS>[typeof name] | LikelyAsBoolean>(attributes[name], value => {
-      const element = elementWeakRef.deref()
-      if (!element) {
-        stopReacting?.()
-        return
-      }
-
-      if (typeof value === "boolean")
-        element.toggleAttribute(name, value)
-      else if (value != null)
-        element.setAttribute   (name, value + "")
-      else
+  for (const name in attributes)
+    applyReactive<Element, unknown>(element, attributes[name], (element, value) => {
+      // `true` is an empty value, and `false` is absent like `null` and `undefined`
+      if (value === true)
+        element.setAttribute   (name, "")
+      else if (value == null || value === false)
         element.removeAttribute(name)
+      else
+        element.setAttribute   (name, value + "")
     })
-  }
 }
 
 //#endregion
 
 //#region t()
 
-// Text nodes
+/**
+ * A text node, kept up to date with a reactive value
+ */
 export const t = (textContent: MaybeReactive<LikelyAsString>) => {
-  // Non-reactive values are just text nodes
-  if (!(textContent instanceof Reactive))
-    return document.createTextNode(textContent + "")
+  const node = document.createTextNode("")
+  if (isReactive(textContent))
+    bind(node, textContent, (node, value) => {
+      node.data = value + ""
+    })
+  else
+    node.data = textContent + ""
 
-  // Reactive values auto-update the node's text content
-  const node = document.createTextNode(textContent.peek() + "")
-  const ownedReactives = node[ownedReactivesSymbol] ??= new Set()
-  ownedReactives.add(textContent)
-  let nodeWeakRef = new WeakRef(node)
-
-  const stopReacting = watch([textContent], () => {
-    const node = nodeWeakRef.deref()
-    if (!node) {
-      stopReacting()
-      return
-    }
-
-    node.textContent = textContent.value + ""
-  }, { skipFirst: true })
   return node
 }
 
@@ -433,47 +483,11 @@ declare global {
 
 export const jsx: {
   /**
-   * Create an HTML element
-   */
-  <
-    Name extends HTMLTag
-  >(
-    name: Name,
-    props: HTMLTagToBruhProps[Name],
-    key?: string
-  ):
-    HTMLElementTagNameMap[Name]
-
-  /**
-   * Create an SVG element
-   */
-  <
-    Name extends SVGTag
-  >(
-    name: Name,
-    props: SVGTagToBruhProps[Name],
-    key?: string
-  ):
-    SVGElementTagNameMap[Name]
-
-  /**
-   * Create a MathML element
-   */
-  <
-    Name extends MathMLTag
-  >(
-    name: Name,
-    props: MathMLTagToBruhProps[Name],
-    key?: string
-  ):
-    MathMLElementTagNameMap[Name]
-
-  /**
-   * Create an element
+   * Create an element, in its name's namespace unless `bruh.namespace` says otherwise, like SVG's `a`
    */
   <
     Name extends string,
-    NS   extends Namespace = HTMLNamespace
+    NS   extends Namespace = NamespaceForTag<Name>
   >(
     name: Name,
     props: BruhProps<Name, NS>,
@@ -516,30 +530,26 @@ export const jsx: {
   }
 
   const name = nameOrComponent
-  const props = props_ as BruhProps<Name, NS>
+  // Any element, as narrowing a generic `ElementType<Name, NS>` (like `isElementWithStyle()` does) compares it with
+  // every element type, which was most of bruh's typechecking
+  const props = props_ as BruhProps<Name, NS, Element>
 
   // Extract explicit options from the bruh prop
-  let options: BruhOptions = {}
-  if (typeof props.bruh === "object" && !(props.bruh instanceof Reactive)) {
+  let options: BruhOptions<Element, NS> = {}
+  if (typeof props.bruh === "object" && !isReactive(props.bruh)) {
     options = props.bruh
     delete props.bruh
   }
-  const { namespace } = options
+  // Names shared with another vocabulary (like SVG's `a`) can be given their namespace explicitly
+  const namespace = options.namespace ?? namespaceForTag(name)
 
-  // Make an element with optional namespace
   const element =
-    namespace
-      ? document.createElementNS(namespace, name) as ElementType<Name, NS>
-      : document.createElement  (           name) as ElementType<Name, NS>
+    namespace === HTMLNamespace
+      ? document.createElement  (           name)
+      : document.createElementNS(namespace, name)
 
   if ("children" in props) {
-    element.append(
-      ...bruhChildrenToNodes(
-        isBruhIterable(props.children)
-          ? props.children
-          : [props.children]
-      )
-    )
+    element.append(...bruhChildrenToNodes(props.children as BruhChild))
 
     delete props.children
   }
@@ -551,7 +561,7 @@ export const jsx: {
     "style" in props &&
     props.style != null &&
     typeof props.style === "object" &&
-    !(props.style instanceof Reactive) &&
+    !isReactive(props.style) &&
     isElementWithStyle(element)
   ) {
     applyStyles(element, props.style)
@@ -563,7 +573,7 @@ export const jsx: {
     "class" in props &&
     props.class != null &&
     typeof props.class === "object" &&
-    !(props.class instanceof Reactive)
+    !isReactive(props.class)
   ) {
     applyClasses(element, props.class)
     delete props.class
@@ -579,17 +589,23 @@ export const jsx: {
   }
 
   // The rest of the props are attributes
-  applyAttributes(element, props as AttributesToApply<Name, NS>)
+  applyAttributes(element as ElementType<Name, NS>, props as AttributesToApply<Name, NS>)
+
+  // The element is complete, though not yet in the document
+  options.ref?.(element)
 
   return element
 }
 
+/**
+ * Fragments are just their children, usually an array, so they can be reused and swapped like any other children.
+ * Outside of JSX, `bruhChildrenToNodes(fragment)` makes them into nodes
+ */
 export const Fragment =
   <Children extends BruhChild>
   (props: { children: Children }) => props.children
 
 //#endregion
-
 
 export class BruhText extends HTMLElement {
   static hydrated: { readonly [tag: string]: ReadonlySet<Text> } = {}

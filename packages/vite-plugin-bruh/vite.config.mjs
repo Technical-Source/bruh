@@ -1,9 +1,22 @@
 import { defineConfig } from "vite"
 import nodeExternals from "rollup-plugin-node-externals"
-import dts from "vite-plugin-dts"
-import tsconfigPaths from "vite-tsconfig-paths"
+import { execFileSync } from "node:child_process"
+import { createRequire } from "node:module"
+import { fileURLToPath, pathToFileURL } from "node:url"
 
 const src = path => new URL(path, import.meta.url).pathname
+
+// Writes dist/types with tsc itself (tsconfig.build.json), as TypeScript 7 has no JS API for a plugin to drive
+const emitDeclarations = {
+  name: "emit-declarations",
+  closeBundle() {
+    const tsc = new URL("./bin/tsc", pathToFileURL(createRequire(import.meta.url).resolve("typescript/package.json")))
+    execFileSync(process.execPath, [fileURLToPath(tsc), "-p", "tsconfig.build.json", "--emitDeclarationOnly"], {
+      cwd: fileURLToPath(new URL(".", import.meta.url)),
+      stdio: "inherit"
+    })
+  }
+}
 
 export default defineConfig({
   build: {
@@ -21,14 +34,7 @@ export default defineConfig({
   },
   plugins: [
     nodeExternals(),
-    tsconfigPaths(),
-    dts({
-      outDir: "./dist/types/",
-      exclude: [
-        "./src/**/*.test.*",
-        "./src/**/*.bench.*"
-      ]
-    })
+    emitDeclarations
   ],
   test: {
     include: [

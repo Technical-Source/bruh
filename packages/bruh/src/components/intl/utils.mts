@@ -1,4 +1,4 @@
-import { r, type SourceNode } from "../../reactive/index.mts"
+import { r, type Write } from "../../reactive/index.mts"
 import { attempt, unique } from "../../utils/index.mts"
 import { currentUrl } from "../../utils/browser.mts"
 
@@ -136,14 +136,14 @@ export const bestAvailableLocales = (available: ReadonlyArray<InputLocale>, pref
   }
 }
 
-export const browserLanguages = r() as SourceNode<ReadonlyArray<Intl.Locale>>
+export const browserLanguages = r() as Write<ReadonlyArray<Intl.Locale>>
 const reflectLanguages = () => {
   browserLanguages.value = parseLocales(navigator.languages)
 }
 reflectLanguages()
 addEventListener("languagechange", reflectLanguages)
 
-export const languagePickerLanguages = r() as SourceNode<ReadonlyArray<Intl.Locale>>
+export const languagePickerLanguages = r() as Write<ReadonlyArray<Intl.Locale>>
 const reflectLanguagePickerLanguages = () => {
   languagePickerLanguages.value = parseLocales(
     attempt(() =>
@@ -156,8 +156,15 @@ const reflectLanguagePickerLanguages = () => {
 reflectLanguagePickerLanguages()
 addEventListener("storage", reflectLanguagePickerLanguages) // only accounts for changes on different windows
 
-const urlLocales = r(() => parseLocales(currentUrl.value.searchParams.getAll("locale")))
-const urlLanguages = r(() => parseLocales(currentUrl.value.searchParams.getAll("language")))
+// A navigation changes the URL, but seldom what it says of locales, and every formatter is rebuilt when these
+// change, so each changes only when what it lists does
+const isSameLocales = (a: ReadonlyArray<Intl.Locale>, b: ReadonlyArray<Intl.Locale>) =>
+  a.length === b.length && a.every((locale, i) => locale.toString() === b[i].toString())
+const isSameRegions = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
+  a.length === b.length && a.every((region, i) => region === b[i])
+
+const urlLocales = r(() => parseLocales(currentUrl.value.searchParams.getAll("locale")), { isEqual: isSameLocales })
+const urlLanguages = r(() => parseLocales(currentUrl.value.searchParams.getAll("language")), { isEqual: isSameLocales })
 const urlRegions = r(() => {
   const regions = new Set<string>()
 
@@ -168,14 +175,14 @@ const urlRegions = r(() => {
   }
 
   return [...regions]
-})
+}, { isEqual: isSameRegions })
 
-export const userLanguages = r(() => [
+export const userLanguages = r((): ReadonlyArray<Intl.Locale> => [
   ...urlLanguages.value,
   ...urlLocales.value,
   ...languagePickerLanguages.value,
   ...browserLanguages.value
-] as const)
+], { isEqual: isSameLocales })
 
 export const userRegions = r(() => {
   const regions = new Set<string>(urlRegions.value)
@@ -196,7 +203,7 @@ export const userRegions = r(() => {
   }
 
   return unique([...regions, ...guessedRegions]) as ReadonlyArray<string>
-})
+}, { isEqual: isSameRegions })
 
 
 const segment = (content: string, locales: Intl.LocalesArgument, options: Intl.SegmenterOptions) =>

@@ -339,7 +339,7 @@ export class BruhDateTime extends BruhCustomElementBase<BruhDateTimeAttributes> 
   }
 
   mountedCallback() {
-    const children = bruhChildrenToNodes([this.#formatted])
+    const children = bruhChildrenToNodes(this.#formatted)
     this.replaceChildren(...children)
   }
 }
