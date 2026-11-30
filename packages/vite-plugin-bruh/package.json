@@ -1,10 +1,27 @@
 {
   "name": "vite-plugin-bruh",
-  "version": "0.6.0",
+  "version": "2.0.0-beta.2",
   "description": "A vite plugin to integrate with bruh",
   "type": "module",
-  "main": "./index.mjs",
-  "scripts": {},
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.mts",
+      "default": "./dist/index.mjs"
+    },
+    "./virtual": {
+      "types": "./virtual.d.ts"
+    }
+  },
+  "files": [
+    "./dist/",
+    "./virtual.d.ts"
+  ],
+  "scripts": {
+    "build": "vite build",
+    "prepare": "npm run build",
+    "test": "vitest",
+    "typecheck": "tsc --noEmit"
+  },
   "homepage": "https://github.com/Technical-Source/bruh/tree/main/packages/vite-plugin-bruh#readme",
   "bugs": "https://github.com/Technical-Source/bruh/issues",
   "repository": {
@@ -23,9 +40,15 @@
   },
   "license": "MIT",
   "peerDependencies": {
-    "vite": "^2.6.10"
+    "vite": "^8.0.0"
   },
   "dependencies": {
-    "xdm": "^3.1.0"
+    "@mdx-js/mdx": "^3.1.1",
+    "@mdx-js/rollup": "^3.1.1"
+  },
+  "devDependencies": {
+    "rollup-plugin-node-externals": "^9.0.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.6"
   }
 }

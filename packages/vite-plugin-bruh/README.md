@@ -15,15 +15,19 @@ export default defineConfig({
   plugins: [
     bruh({
       // Regex for the page render file extention
-      // Defaults to /\.html\.(mjs|jsx?|tsx?)$/
+      // Defaults to /\.html\.(m?[jt]sx?|mdx?)?$/
       htmlRenderFileExtention,
       // Absolute path of the root pages directory
       // Defaults to vite's root
       root,
-      // Options for the MDX compiler (xdm)
-      // Documentation at https://github.com/wooorm/xdm#compilefile-options
-      // e.g. for adding syntax highlighting by setting to { rehypePlugins: [ await import("@mapbox/rehype-prism") ] }
-      xdmOptions
+      // Options for the MDX compiler (@mdx-js/rollup)
+      // e.g. { remarkPlugins: [remarkGfm], rehypePlugins: [rehypeStarryNight] }
+      mdxOptions,
+      // Makes each built page's head its release manifest, as bruh/sw/manifest reads it
+      manifest: { release: new Date().toISOString() },
+      // Server functions: a *.server.mts module's imports in the page call it through bruh/rpc,
+      // and virtual:bruh/rpc gives the server what's imported, to serve under `base`. false for none
+      rpc: { base: "/rpc" }
     })
   ]
 })
@@ -42,6 +46,8 @@ Here is an example project structure:
 ├── package.json
 └── vite.config.mjs
 ```
+
+RPC discovery scans source files under the Vite root, including unreferenced files and barrels. A named value import or re-export registers that name. A namespace import, star re-export, or literal dynamic import registers all named value exports of that server module. Use named exports for server functions. Explicit type-only imports and re-exports register nothing. Keep authorization inside each served procedure.
 
 ## How it works
 
@@ -88,9 +94,3 @@ During dev, vite will automatically and quickly reload the page as `index.html.m
 
 This plugin automatically includes jsx support for bruh, meaning that you can freely write jsx content in both
 render files (`x.html.jsx`) and hydrate files (`x.jsx`, what vite typically handles).
-
-## Current Caveats
-
-For MDX support, there is a workaround that replaces (in mdx files) any `className` strings with `class`.
-You probably won't run into that problem before it is fixed in a more correct way, but it can be solved
-by just writing `"class" + "Name"`, `"class\u004eame"`, `class&#78;ame` or something similar.

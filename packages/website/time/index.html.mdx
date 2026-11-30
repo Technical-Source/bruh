@@ -1,0 +1,91 @@
+import Layout from "../layout.tsx"
+
+export default props =>
+  <Layout {...props} title="bruh/time" description="bruh/time: values that arrive, as a resource or a poll, values sampled on a cadence, and cadences as plain functions." />
+
+# bruh/time
+
+`bruh/time` is for values that arrive: a result asked for whenever its input changes, a result asked for every so often, and a value read again on a cadence. A cadence is a plain function, so a test can pulse one by hand.
+
+## Resources
+
+`resource(input, evaluate)` is the result of evaluating a reactive input, asked for again whenever the input changes, which aborts the evaluation in flight:
+
+```ts
+import { r } from "bruh/reactive"
+import { resource } from "bruh/time"
+
+const query = r("")
+const found = resource(query, async (query, signal): Promise<string[]> => {
+  const response = await fetch(`/api/search?q=${encodeURIComponent(query)}`, { signal })
+  if (!response.ok) throw new Error(`Search failed (${response.status})`)
+  return response.json()
+})
+
+found.last.value    // { value, received } | undefined, kept through later failures
+found.pending.value // whether a result is still coming
+found.error.value   // what the last attempt failed with
+```
+
+It asks nothing until `last`, `pending`, or `error` is first read, or `start()` is called, and stops with the current scope. The last result stays while a newer one is coming and after one fails, so a page shows what it had instead of a spinner. Pass the `signal` on, as it's what stops a superseded evaluation.
+
+An evaluation can be an async generator, whose values arrive as `partial` results, pending until it returns, with what it throws as its `error`. A stream that stays open keeps the evaluation pending. Its timeout covers the whole evaluation. That's how [bruh/json](/json/) streams a reply into a resource.
+
+| Option | What it does |
+|---|---|
+| `retry` | a cadence to try again on after a failure, until a success or a new input |
+| `retries` | how many times in a row `retry` tries before the failure stands |
+| `timeout` | ms before an evaluation is aborted, and has failed |
+| `isEqual` | whether a result is the same as the last, which then keeps its identity |
+| `release` | called with each result once it's no longer the last, as for a camera's track |
+
+## Polls
+
+`poll(input, evaluate, { every })` also asks again every so often, but only while `active`, skipping a pulse while it's still asking. Inactive, it schedules nothing and aborts what's in flight, and becoming active asks at once:
+
+```ts
+import { r } from "bruh/reactive"
+import { poll, backoff } from "bruh/time"
+
+type Bus = { trip: string, at: number }
+const route = r("3")
+const isVisible = r(document.visibilityState === "visible")
+document.addEventListener("visibilitychange", () => isVisible.value = document.visibilityState === "visible")
+
+const buses = poll(route, async (route, signal): Promise<Bus[]> => {
+  const response = await fetch(`/api/buses/${route}`, { signal })
+  if (!response.ok) throw new Error(`Bus update failed (${response.status})`)
+  return response.json()
+},
+  { every: 5_000, active: isVisible, retry: backoff([5_000, 15_000, 60_000]) }
+)
+buses.refresh() // ask now, as after a pull to refresh
+```
+
+## Sampling
+
+`sampled(f, cadence)` is `f()` now, and again on each pulse, until the current scope is disposed. What `f` reads isn't tracked, so it's for values nothing announces, like the time:
+
+```ts
+import { r } from "bruh/reactive"
+import { sampled, every, frame } from "bruh/time"
+
+const now = sampled(() => Date.now(), every(15_000))
+const minutesLeft = r(() => Math.round((Date.parse("2026-12-01T17:00:00Z") - now.value) / 60_000))
+const scrolled = sampled(() => scrollY, frame())
+```
+
+## Cadences
+
+A cadence is `(pulse) => stop`. `every(ms)` pulses on an interval, `frame()` before each repaint, and `backoff(delays)` after each delay in turn, then the last over and over, from the first each time it's started. `whileOnline(cadence)` runs one only while the browser is online, and pulses once it's back, as a replica's retry does by default. Anything else is a few lines:
+
+```ts
+import type { Cadence } from "bruh/time"
+
+/** A pulse each time the page comes back into view */
+const onShow: Cadence = pulse => {
+  const shown = () => document.visibilityState === "visible" && pulse()
+  document.addEventListener("visibilitychange", shown)
+  return () => document.removeEventListener("visibilitychange", shown)
+}
+```

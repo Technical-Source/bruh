@@ -2,6 +2,19 @@
   "name": "bruh-monorepo",
   "private": true,
   "workspaces": [
-    "./packages/*"
-  ]
+    "./packages/*",
+    "./packages/create-bruh/minimal",
+    "./packages/create-bruh/vite"
+  ],
+  "scripts": {
+    "changeset": "changeset",
+    "changeset:version": "changeset version",
+    "changeset:publish": "changeset publish"
+  },
+  "devDependencies": {
+    "@changesets/cli": "^3.0.3",
+    "@fast-check/vitest": "^0.5.0",
+    "@vitest/browser-playwright": "^5.1.0",
+    "fast-check": "^4.10.2"
+  }
 }

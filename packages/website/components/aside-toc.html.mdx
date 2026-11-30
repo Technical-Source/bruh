@@ -1,0 +1,54 @@
+import Layout from "../layout.tsx"
+
+export default props =>
+  <Layout {...props} title="<bruh-aside-toc>" description="<bruh-aside-toc>: a page's contents, each heading weighted by how much of its section is in view." />
+
+# `<bruh-aside-toc>`
+
+A page's contents, as a list of links to its headings, each weighted by how much of its section is in view. The aside of this page is one: scroll, and the sections you're reading stand out.
+
+```ts
+import "bruh/components/aside-toc"
+```
+
+```html
+<aside>
+  <bruh-aside-toc container="content" headings="elements weighting styling" max-level="3"></bruh-aside-toc>
+</aside>
+<article id="content">…</article>
+```
+
+## Attributes
+
+| Attribute | What it does |
+|---|---|
+| `headings` | the ids of the headings to list, space separated |
+| `container` | the id of the element the last section ends with: its parent by default |
+| `max-level` | the deepest level to list, from 2 to 6: 3 by default |
+| `probabilistic-influence` | from 0 to 1, how much where a section sits in the view counts (where eyes rest, about a fifth of the way down) against how much of it, or of the view, it fills: 0.1 by default |
+
+Headings come from the page, so the page says which. This site's script lists every `h2` and `h3` of its content:
+
+```ts
+document.querySelector("bruh-aside-toc")?.setAttribute("headings",
+  [...document.querySelectorAll<HTMLHeadingElement>("#content h2, #content h3")]
+    .map(heading => heading.id ||= heading.textContent!.trim().toLowerCase().replace(/[^\w]+/g, "-"))
+    .join(" ")
+)
+```
+
+## Styling
+
+It renders an `<ol>` of links in its own light DOM, so the page's styles apply. Each item has a class for its level, `bruh-aside-toc--level-2` and so on, and a `--prominence` from 0 to 1, which a paused animation can turn into any style at all:
+
+```css
+bruh-aside-toc li {
+  animation: prominence 1s linear paused;
+  animation-delay: calc(-1s * var(--prominence, 0));
+}
+
+@keyframes prominence {
+  from { font-weight: 400 }
+  to   { font-weight: 700; color: var(--accent) }
+}
+```

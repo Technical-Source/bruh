@@ -1,0 +1,53 @@
+import Layout from "../layout.tsx"
+
+export default props =>
+  <Layout {...props} title="bruh/kept" description="bruh/kept: one JSON document every tab and the service worker share, with every edit run under the store's lock." />
+
+# bruh/kept
+
+`bruh/kept` is one JSON document that outlives the page, shared by every context that opens it: tabs, and a service worker that may wake with no page at all. Every edit is a function of the document as stored at that moment, run under the store's lock, so contexts acting at once lose nothing of each other's.
+
+```ts
+import { kept, inCache } from "bruh/kept"
+
+type Notes = { notes: Record<string, string> }
+
+const notes = kept<Notes>(inCache({ cache: "notes", key: "/notes.json" }), {
+  version: 1,
+  initial: () => ({ notes: {} })
+})
+
+notes.value.value // Notes | undefined, following every context's edits
+await notes.edit(doc => ({ ...doc, notes: { ...doc.notes, today: "Bring a racket" } }))
+```
+
+So compute a change inside the edit, from what's stored, never from `value.peek()`. An edit that returns what it was given stores nothing.
+
+## Stores
+
+A store is four plain functions: a lock, a read, a write, and a notice after another context's write. `inCache({ cache, key })` is one in Cache Storage, which pages and service workers share and localStorage isn't, under a Web Lock, with a BroadcastChannel for notices. An app's own (IndexedDB, or a test's fake) is the same four functions.
+
+## Versions
+
+Where nothing is stored, the document is `initial()`. Where what's stored isn't this `version`'s, it's `migrate`'s reading of it, or `initial()` where that gives nothing, so an app's first version under `kept` takes in what it kept before. Either runs under the lock and is written before any context sees it, so two tabs starting at once agree.
+
+What a newer version stored is never read as nothing, nor written over: `read` and `edit` reject with a `"VersionError"` DOMException, as IndexedDB does, for the page to reload into the newer app.
+
+## Durability
+
+`durability` says what an edit the store can't take comes to, as in private browsing or when storage is full:
+
+- **`"strict"`**, the default: it rejects, and nothing changes. An edit that resolved is stored. That's what anything minted, numbered, or decided needs, or two contexts could each mint their own, or show an outcome the next page never hears of.
+- **`"relaxed"`**: it changes `value` in this context's memory all the same, `error` says why it isn't stored, and it's stored once the store can take it, unless another context has stored something since. That's for data that merges, which loses nothing by having been apart for a while, like settings:
+
+```ts
+import { kept, inCache } from "bruh/kept"
+
+const things = kept<Record<string, unknown>>(inCache({ cache: "app", key: "/prefs.json" }), {
+  version:    1,
+  initial:    () => ({}),
+  durability: "relaxed"
+})
+```
+
+A kept document is what a [replica](/replica/) keeps its pending edits in, so a tab and the service worker share them.

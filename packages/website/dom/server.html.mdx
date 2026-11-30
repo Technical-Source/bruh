@@ -1,0 +1,99 @@
+import Layout from "../layout.tsx"
+
+export default props =>
+  <Layout {...props} title="JSX on the server" description="bruh/server: the same JSX rendered to HTML, streamed, with promises where the browser takes reactive values." />
+
+# JSX on the server
+
+On a server (or at build time), the same JSX makes a light model of each element instead of a DOM node, which renders to HTML. Anywhere the browser takes a reactive value, the server takes a promise, and a page can stream as its promises settle. Use it per file, or in a server tsconfig:
+
+```tsx
+/** @jsxImportSource bruh/server */
+
+const greeting = <p class={{ greeting: true }}>Hi, {"<you>"}</p>
+greeting.toString() // <p class="greeting">Hi, &lt;you></p>
+```
+
+Attributes, `style`, `class`, children, and components work as they do in the browser, typed the same way. A listener is the attribute's text (`onclick="…"`), and `bruh.ref` is ignored, as nothing runs here.
+
+## Pages
+
+A page is a `MetaDocument` of its `<html>`, rendered as a string, a stream, or a `Response`. This site's own shell, shortened, is one built by vite-plugin-bruh:
+
+```tsx
+/** @jsxImportSource bruh/server */
+import { type BruhChild, MetaDocument } from "bruh/server"
+
+export default ({ title, children }: { title: string, children?: BruhChild }) =>
+  new MetaDocument(
+    <html lang="en-US">
+      <head>
+        <meta charset="UTF-8" />
+        <title>{title}</title>
+        <script type="module" src="/shell.mts" />
+      </head>
+      <body>
+        <main>{children}</main>
+      </body>
+    </html>
+  ).toStringPromise()
+```
+
+On a server that answers requests, `toResponse()` streams it:
+
+```tsx
+/** @jsxImportSource bruh/server */
+import { MetaDocument } from "bruh/server"
+
+export default {
+  fetch: (request: Request) =>
+    new MetaDocument(<html><body><p>You asked for {new URL(request.url).pathname}</p></body></html>).toResponse()
+}
+```
+
+## Promises
+
+A child, an attribute, or a text node can be a promise, and is rendered once it settles, in order, as the stream reaches it. A child can also be an async iterable, rendered as each part comes:
+
+```tsx
+/** @jsxImportSource bruh/server */
+import { MetaDocument } from "bruh/server"
+
+const rooms = async () => ["MUB 330", "Kingsbury N101"]
+
+const page = new MetaDocument(
+  <html>
+    <body>
+      <ul>{rooms().then(rooms => rooms.map(room => <li>{room}</li>))}</ul>
+    </body>
+  </html>
+)
+```
+
+## Deferred content
+
+Rendering in order holds up everything after a slow part. `defer` sends a placeholder at once, and the content later, at the end of the body, where a tiny script swaps it in:
+
+```tsx
+/** @jsxImportSource bruh/server */
+import { MetaDocument } from "bruh/server"
+
+const forecast = new Promise<string>(resolve => setTimeout(() => resolve("Snow, then sun"), 500))
+
+const page = new MetaDocument(({ defer, deferred, replaceDeferredScript }) =>
+  <html>
+    <head>{replaceDeferredScript}</head>
+    <body>
+      <h1>Durham</h1>
+      {defer({ placeholder: id => <p id={id}>Loading the forecast…</p>, content: forecast.then(text => <p>{text}</p>) })}
+      {deferred}
+    </body>
+  </html>
+)
+```
+
+The order they settle in doesn't matter, as each placeholder is found by its id. `toStringPromise()` doesn't defer by default, so a page built ahead of time is whole; `toStream({ deferred: false })` turns it off for a stream. With a Content Security Policy, allow the script by its hash, `replaceDeferredHash`, rather than `'unsafe-inline'`.
+
+## The model
+
+`jsx` returns a `MetaElement` (its `name`, `attributes`, and `children`). Text is escaped as it's written, and `t(text)` is a text node of its own, a `MetaTextNode`, rendered as `<bruh-text>`, which the browser turns back into one text node, to find and keep up to date ([hydrating](/dom/browser#hydrating-server-text)). Each renders by `toString()`, or `toStringPromise()` and async iteration where it has promises in it. `rawString(html)` is a child that isn't escaped, for what bruh has no model of, so only give it what you trust.

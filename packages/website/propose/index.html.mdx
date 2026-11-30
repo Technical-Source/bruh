@@ -1,0 +1,94 @@
+import Layout from "../layout.tsx"
+
+export default props =>
+  <Layout {...props} title="bruh/propose" description="bruh/propose: numbered commands for data one party decides, each taking effect once, as a replica's policy and the decider's side." />
+
+# bruh/propose
+
+`bruh/propose` is for data one party decides, like a room's members or a device's reminders: the proposer sends commands, and the decider applies each one once, or refuses it with a reason. Sending twice, late, or from two tabs at once is harmless.
+
+A proposer numbers its commands 1, 2, 3, one pending a key, a newer one replacing an older. The decider keeps, for each proposer, the highest number it has decided, and ignores anything at or below it. What a command does is one function of the app's, a transition, which the proposer shows pending commands with and the decider decides with:
+
+```ts
+import type { Transition } from "bruh/propose"
+
+type Room = { peers: Record<string, { name: string }> }
+type Command = { kind: "join", name: string } | { kind: "leave" }
+
+/** What a command makes of the room, or why not */
+const commanded: Transition<Room, Command> = (room, command, by) => {
+  switch (command.kind) {
+    case "join":
+      return Object.keys(room.peers).length >= 8 ? { refused: "The room is full" } : { state: { peers: { ...room.peers, [by]: { name: command.name } } } }
+    case "leave": {
+      const { [by]: _, ...peers } = room.peers
+      return { state: { peers } }
+    }
+  }
+}
+```
+
+A refusal is the transition's value, `{ refused: reason }`, not an exception.
+
+## The proposer
+
+`proposing(transition)` is the [replica](/replica/) policy for a proposer. Its document is a queue: the decider's state as last taken, and what's pending over it. `propose(queue, key, command)` is an edit:
+
+```ts
+import type { Transition } from "bruh/propose"
+type Room = { peers: Record<string, { name: string }> }
+type Command = { kind: "join", name: string } | { kind: "leave" }
+declare const commanded: Transition<Room, Command>
+// ---cut---
+import { replica } from "bruh/replica"
+import { proposing, propose, type Queue } from "bruh/propose"
+
+const room = replica(proposing(commanded), {
+  initial: { state: { peers: {} }, v: 0, n: 0, pending: {}, refused: {} } as Queue<Room, Command>,
+  send:    async (sent, signal) => {
+    const response = await fetch("/room", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(sent), signal })
+    if (!response.ok) throw new Error(`Room sync failed (${response.status})`)
+    return response.json()
+  }
+})
+
+const outcome = await room.edit(queue => propose(queue, "membership", { kind: "join", name: "Ana" }))
+```
+
+A pending command is shown applied, and one the transition would refuse shows nothing. An edit is refused if the decider refused any of its commands, `replaced` only if newer commands took every one's place before they were decided, or `unknown` if the proposer's identity changed before a decision was heard. Accepted parts stay accepted. Repeating the same pending command under its key shares its eventual answer. A refusal of a command already replaced under its key restores nothing.
+
+Where a command is durable, the page that proposed it may be gone when it's decided, so the refusal also stays in the queue (`queue.refused`, by key) until the key is proposed again or the app drops it.
+
+## The decider
+
+`decide` runs inside the decider's own storage transaction, as who the app says sent the request:
+
+```ts
+import type { Transition } from "bruh/propose"
+type Room = { peers: Record<string, { name: string }> }
+type Command = { kind: "join", name: string } | { kind: "leave" }
+declare const commanded: Transition<Room, Command>
+declare const storage: { transaction<T>(f: () => Promise<T>): Promise<T>, get<T>(key: string): Promise<T | undefined>, put(key: string, value: unknown): Promise<void> }
+// ---cut---
+import { decide, type Decided, type Sent } from "bruh/propose"
+
+const answer = (by: string, sent: Sent<Command>) =>
+  storage.transaction(async () => {
+    const stored = await storage.get<Decided<Room>>("room") ?? { state: { peers: {} }, v: Date.now() }
+    const { decided, answer, accepted } = decide(stored, by, sent, commanded, { pending: 32, bytes: 1024 })
+    await storage.put("room", decided)
+    return answer
+  })
+```
+
+Proposals above the proposer's number are put to the transition in order, each once. One it refuses, one over `bytes` of JSON, or one it throws on (as a command that isn't one) is refused, changing nothing. `accepted` lists what took effect, for the app's own effects, like telling everyone in the room.
+
+The limits are required: at most `pending` commands are decided a request, and none while that many refusals wait to be heard, so what's stored for a proposer is one number and at most `pending` reasons, whatever it sends.
+
+## Who's asking
+
+A request made as anyone but `by` decides nothing, and its answer says who `by` is. A queue that didn't know who it is keeps what's pending, numbered after what that one has had decided. One that was someone else drops it, and those edits' outcomes are `unknown`, as they weren't this one's to make. So nothing is ever decided as someone it wasn't proposed as.
+
+A decider that starts over (`v: Date.now()`) is still later than any state its proposers took from the one before, and a proposer that loses its storage is told where its numbers stand before anything is decided.
+
+Each of these is a law, tested against a world of proposers whose requests and answers are delayed, duplicated, reordered, and lost, with either side losing its storage along the way.

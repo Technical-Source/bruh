@@ -1,0 +1,132 @@
+import Layout from "../layout.tsx"
+
+export default props =>
+  <Layout {...props} title="JSX in the browser" description="bruh/browser: JSX that makes real DOM nodes, kept up to date by reactive values, with no virtual DOM." />
+
+# JSX in the browser
+
+In the browser, JSX makes the elements themselves. There's no virtual DOM and no diffing: an element is made once, and a reactive child, attribute, or style updates just the node it's in. A component is a function that's called once.
+
+Set it up with `jsxImportSource`, in a tsconfig or per file, and Vite does the rest (vite-plugin-bruh sets the automatic runtime):
+
+```json
+{ "compilerOptions": { "jsx": "react-jsx", "jsxImportSource": "bruh/browser" } }
+```
+
+## Elements
+
+```tsx
+import { r } from "bruh/reactive"
+
+const isOpen = r(false)
+const details: HTMLDetailsElement =
+  <details open={isOpen} ontoggle={event => isOpen.value = event.currentTarget.open}>
+    <summary>Stops</summary>
+  </details>
+```
+
+Attributes are typed by element (from [html-info](https://www.npmjs.com/package/html-info)), and so are listeners: `event.currentTarget` is the element. An attribute's value is a string or number, `false`, `null`, or `undefined` to leave it out (so `isShown && "Title"` works), and `true` only where an empty value means on, like `disabled`, `hidden`, or `data-*`. So `aria-expanded={isOpen}` is an error, since it would be empty or missing instead of `"true"` or `"false"`. Any value can be reactive.
+
+`style` takes an object of properties, and `class` an object of class names to booleans, each reactive or not:
+
+```tsx
+import { r } from "bruh/reactive"
+
+const progress = r(0.4)
+const isLate = r(true)
+
+const bar =
+  <div class={{ bar: true, late: isLate }} style={{ "inline-size": r(() => `${progress.value * 100}%`), "--hue": 210 }} />
+```
+
+An SVG or MathML element is made in its own namespace. A name two share, like SVG's `a`, takes `bruh={{ namespace: SVGNamespace }}`. `bruh={{ ref: element => … }}` is called with an element once it has its children, attributes, and listeners.
+
+## Children
+
+A child is a node, text (a string or number), nothing (`null`, `undefined`, or a boolean, as in `isShown && <p />`), an iterable of children, or one that updates in place: a reactive value, or a function of what it reads.
+
+```tsx
+import { r } from "bruh/reactive"
+
+const count = r(0)
+const notice = r<string>()
+
+const status =
+  <p>
+    {count} stops
+    {() => notice.value && <strong>{notice.value}</strong>}
+  </p>
+```
+
+A function child runs again whenever what it read changes, and what it rendered is replaced, along with everything it made: effects and scopes made while rendering it are disposed with it. So a component that's shown conditionally cleans up after itself without a lifecycle.
+
+## Lists
+
+`items.map(…)` inside a function child renders every item again on each change. `MemoMap` renders each key once, and keeps what it rendered while the key stays, moving it if need be, so focus, scroll, and an open `<details>` survive:
+
+```tsx
+import { r } from "bruh/reactive"
+import { MemoMap } from "bruh/components/misc"
+
+type Device = { deviceId: string, label: string }
+const devices = r<Device[]>([])
+
+const list =
+  <ul>
+    <MemoMap items={devices} getKey={device => device.deviceId}>
+      {device => <li>{device.label}</li>}
+    </MemoMap>
+  </ul>
+```
+
+An item is read once for its key, so to update a key's rendering in place, read a reactive value inside it, like `r(() => devices.value.find(…))`.
+
+## Components
+
+A component is a function of its props, called once:
+
+```tsx
+import { r, type MaybeReactive } from "bruh/reactive"
+
+const Counter = ({ label }: { label: MaybeReactive<string> }) => {
+  const count = r(0)
+  return <button onclick={() => count.value++}>{label}: {count}</button>
+}
+
+document.body.append(<Counter label="Taps" />)
+```
+
+A fragment, `<>…</>`, is just its children (an array), so it can be kept, reused, and swapped like any other child.
+
+## Mounting
+
+Appending an element is enough. `mount(container, render)` replaces a container's children with what `render` gives, in a scope of its own inside the current one, and returns a function that stops it from updating:
+
+```tsx
+import { r } from "bruh/reactive"
+import { mount } from "bruh/browser"
+
+const page = r<"map" | "list">("map")
+const stop = mount(document.getElementById("app")!, () =>
+  page.value === "map" ? <section>Map</section> : <section>List</section>
+)
+```
+
+Outside of any scope, an element's bindings last as long as it does: once it's garbage, they stop.
+
+## Without JSX
+
+`jsx(name, props)` is what JSX compiles to, so it works by hand. `t(text)` is a text node kept up to date with a reactive value, `bruhChildrenToNodes(children)` makes any children into nodes, and `applyAttributes`, `applyStyles`, and `applyClasses` apply props to an element you already have:
+
+```ts
+import { r } from "bruh/reactive"
+import { t, applyClasses } from "bruh/browser"
+
+const name = r("Ana")
+document.querySelector("h1")!.append("Hi, ", t(name))
+applyClasses(document.body, { offline: r(!navigator.onLine) })
+```
+
+## Hydrating server text
+
+A text node the server made with `t(text)` comes as `<bruh-text>`, which turns into a plain text node as the page loads, so it stays one node however its text is escaped. One with a `tag` (`t(text).setTag("price")` on the server) is collected in `BruhText.hydrated[tag]`, so a script can find the text nodes it should keep up to date.
