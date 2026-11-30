@@ -10,6 +10,7 @@ import {
   replaceDeferredHash,
   MetaDocument
 } from "bruh/server"
+import { MemoMap } from "../components/misc.mts"
 
 describe("Server DOM", () => {
   test("JSX Fragment with single child is child", () => {
@@ -23,6 +24,14 @@ describe("Server DOM", () => {
     const b = <b />
     expect(<>{ a }{ b }</>).toEqual([a, b])
     expect(<>{ "a" }b{ "c" }</>).toEqual(["a", "b", "c"])
+  })
+
+  test("MemoMap renders like a mapped array", () => {
+    const items = [{ id: 1, name: "a" }, { id: 2, name: "b" }]
+    const keyed = <ul><MemoMap items={items} getKey={item => item.id}>{item => <li>{item.name}</li>}</MemoMap></ul>
+    const mapped = <ul>{items.map(item => <li>{item.name}</li>)}</ul>
+    expect(keyed.toString()).toBe(mapped.toString())
+    expect(keyed.toString()).toBe("<ul><li>a</li><li>b</li></ul>")
   })
 
   test("JSX components are functions", () => {
@@ -50,6 +59,16 @@ describe("Server DOM", () => {
     )
   })
 
+  test("SVG without a namespace prop, and script or style given SVG's namespace escape like other SVG", () => {
+    expect(
+      <svg viewBox="0 0 10 10"><path d="M0 0h10" stroke-width={2} /></svg> + ""
+    ).toBe(
+      `<svg viewBox="0 0 10 10"><path d="M0 0h10" stroke-width="2"></path></svg>`
+    )
+    expect(<style>{"a&b"}</style> + "").toBe("<style>a&b</style>")
+    expect(<style bruh={{ namespace: "http://www.w3.org/2000/svg" }}>{"a&b"}</style> + "").toBe("<style>a&amp;b</style>")
+  })
+
   test("Void element", () => {
     expect(<base /> + "").toBe("<base>")
     expect(<img /> + "").toBe("<img>")
@@ -73,6 +92,12 @@ describe("Server DOM", () => {
     ).toBe(
       `<div data-explicit-true data-implicit-true data-empty-string></div>`
     )
+  })
+
+  test("A ref is ignored, so components can share it with the browser", () => {
+    const ref = vi.fn()
+    expect(<input type="checkbox" checked bruh={{ ref }} /> + "").toBe(`<input type="checkbox" checked>`)
+    expect(ref).not.toHaveBeenCalled()
   })
 
   test("Raw string", () => {

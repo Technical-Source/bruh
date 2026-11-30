@@ -110,7 +110,7 @@ export class BruhNumber extends BruhCustomElementBase<BruhNumberAttributes> {
     const numberToFormat = this.bruh.attributes.number
     const rangeEndNumberToFormat = this.bruh.attributes["end-number"]
 
-    const renderParts = (parts: ReadonlyArray<Intl.NumberFormatPart>, fallback?: BruhChild) =>
+    const renderParts = (parts: ReadonlyArray<Intl.NumberFormatPart | Intl.NumberRangeFormatPart>, fallback?: BruhChild) =>
       parts.map(part => {
         const value =
           part.type !== "nan" || !fallback
@@ -166,7 +166,7 @@ export class BruhNumber extends BruhCustomElementBase<BruhNumberAttributes> {
   }
 
   mountedCallback() {
-    const children = bruhChildrenToNodes([this.#formatted])
+    const children = bruhChildrenToNodes(this.#formatted)
     this.replaceChildren(...children)
   }
 }

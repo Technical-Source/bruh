@@ -24,7 +24,11 @@
     "directory": "packages/bruh"
   },
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": [
+    "./dist/browser.mjs",
+    "./dist/components/aside-toc.mjs",
+    "./dist/components/intl/*.mjs"
+  ],
   "exports": {
     "./browser": {
       "types": "./dist/types/dom/index.browser.d.mts",
@@ -103,31 +107,31 @@
       "default": "./dist/components/intl/utils.mjs"
     },
     "./components/intl/display-name": {
-      "types": "./dist/types/components/intl/display-name.d.mts",
+      "types": "./dist/types/components/intl/display-name.d.ts",
       "default": "./dist/components/intl/display-name.mjs"
     },
     "./components/intl/number": {
-      "types": "./dist/types/components/intl/number.d.mts",
+      "types": "./dist/types/components/intl/number.d.ts",
       "default": "./dist/components/intl/number.mjs"
     },
     "./components/intl/plural": {
-      "types": "./dist/types/components/intl/plural.d.mts",
+      "types": "./dist/types/components/intl/plural.d.ts",
       "default": "./dist/components/intl/plural.mjs"
     },
     "./components/intl/list": {
-      "types": "./dist/types/components/intl/list.d.mts",
+      "types": "./dist/types/components/intl/list.d.ts",
       "default": "./dist/components/intl/list.mjs"
     },
     "./components/intl/language-picker": {
-      "types": "./dist/types/components/intl/language-picker.d.mts",
+      "types": "./dist/types/components/intl/language-picker.d.ts",
       "default": "./dist/components/intl/language-picker.mjs"
     },
     "./components/intl/date-time": {
-      "types": "./dist/types/components/intl/date-time.d.mts",
+      "types": "./dist/types/components/intl/date-time.d.ts",
       "default": "./dist/components/intl/date-time.mjs"
     },
     "./components/aside-toc": {
-      "types": "./dist/types/components/aside-toc.d.mts",
+      "types": "./dist/types/components/aside-toc/index.d.ts",
       "default": "./dist/components/aside-toc.mjs"
     },
     "./polyfills/weakref": {
@@ -149,7 +153,7 @@
   },
   "dependencies": {
     "csstype": "^3.2.3",
-    "html-info": "^0.0.9"
+    "html-info": "^0.1.0"
   },
   "optionalDependencies": {
     "cac": "^6.7.14",

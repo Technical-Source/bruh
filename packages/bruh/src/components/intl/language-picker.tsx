@@ -1,6 +1,6 @@
 /** @jsxImportSource bruh/browser */
 import type { BruhChild } from "bruh/browser"
-import { r, type Reactive } from "../../reactive/index.mts"
+import { r, type Read } from "../../reactive/index.mts"
 import { spaceSeparated } from "../utils.mts"
 import { BruhCustomElementBase } from "../custom-elements.mts"
 import { inferDirection, languageDisplayName, bestAvailableLocales, parseLocales, userLanguages, languagePickerLanguages, type InputLocale } from "./utils.mts"
@@ -53,7 +53,7 @@ const SelectLanguage = (
     languages,
     name = "language"
   }: {
-    languages: Reactive<ReadonlyArray<InputLocale>>,
+    languages: Read<ReadonlyArray<InputLocale>>,
     name?: string
   }
 ) => {

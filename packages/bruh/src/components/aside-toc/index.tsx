@@ -1,9 +1,9 @@
 /** @jsxImportSource bruh/browser */
 import { bruhChildrenToNodes } from "bruh/browser"
-import { Reactive, r } from "../../reactive/index.mts"
+import { r, own } from "../../reactive/index.mts"
+import { MemoMap } from "../misc.mts"
 import { spaceSeparated } from "../utils.mts"
 import { BruhCustomElementBase } from "../custom-elements.mts"
-import { MemoMap } from "../misc.mts"
 
 const clamp = (min: number, x: number, max: number) =>
   Math.min(Math.max(min, x), max)
@@ -110,12 +110,14 @@ const getProbabilisticProminence = (
 
 const getProminences = ({
   headings,
+  container,
   probabilisticInfluence = 1/10
 }: {
   headings: ReadonlyArray<HTMLHeadingElement>,
+  container?: HTMLElement,
   probabilisticInfluence?: number
 }) => {
-  const metrics = getSectionMetrics(headings)
+  const metrics = getSectionMetrics(headings, container)
 
   const prominences = new Map<HTMLHeadingElement, number>()
 
@@ -186,15 +188,14 @@ export class BruhAsideTOC extends BruhCustomElementBase<BruhAsideTOCAttributes> 
     }
   }
 
-  #prominences: Reactive<Map<HTMLHeadingElement, Reactive<number>> | undefined>
   #rendered
 
   constructor() {
     super()
 
     const headings = r(() =>
-      this.bruh.attributes.headings.value
-        ?.map(id => this.ownerDocument.getElementById(id))
+      (this.bruh.attributes.headings.value ?? [])
+        .map(id => this.ownerDocument.getElementById(id))
         .filter((e): e is HTMLHeadingElement => {
           if (!(e instanceof HTMLHeadingElement))
             return false
@@ -216,61 +217,44 @@ export class BruhAsideTOC extends BruhCustomElementBase<BruhAsideTOCAttributes> 
     }
     addEventListener("resize", onResizeOrScroll, { passive: true })
     addEventListener("scroll", onResizeOrScroll, { passive: true })
-
-    this.#prominences = r([headings, container, this.bruh.attributes["probabilistic-influence"], resizeOrScroll], () => {
-      if (!headings.value?.length)
-        return
-
-      const prominences = getProminences({
-        headings: headings.value,
-        probabilisticInfluence: this.bruh.attributes["probabilistic-influence"].value
-      })
-
-      const oldValue = this.#prominences.value
-      if (oldValue) {
-        const oldHeadings = new Set(oldValue.keys())
-        const newHeadings = new Set(prominences.keys())
-        const didChange =
-          [...newHeadings].some(h => !oldHeadings.has(h)) ||
-          [...oldHeadings].some(h => !newHeadings.has(h))
-
-        if (!didChange) {
-          for (const [heading, prominence] of prominences)
-            oldValue.get(heading)!.value = prominence
-
-          return oldValue
-        }
-      }
-
-      return new Map([...prominences].map(([heading, prominence]) => [heading, r(prominence)]))
+    own(() => {
+      removeEventListener("resize", onResizeOrScroll)
+      removeEventListener("scroll", onResizeOrScroll)
     })
 
-    this.#rendered = r(() => {
-      const prominences = this.#prominences.value
-      if (!prominences)
+    const prominences = r([headings, container, this.bruh.attributes["probabilistic-influence"], resizeOrScroll], () =>
+      getProminences({
+        headings: headings.value,
+        container: container.value,
+        probabilisticInfluence: this.bruh.attributes["probabilistic-influence"].value
+      })
+    )
+    const hasHeadings = r(() => headings.value.length > 0)
+    this.#rendered = () => {
+      if (!hasHeadings.value)
         return
 
       return (
         <ol>
-          <MemoMap items={prominences} getKey={([heading]) => heading}>
-            {([heading, prominence]) => {
+          <MemoMap items={headings}>
+            {heading =>
               <li
                 class={`bruh-aside-toc--level-${getHeadingLevel(heading)}`}
-                style={{ "--prominence": prominence }}
+                style={{ "--prominence": r(() => prominences.value.get(heading)) }}
               >
                 <a href={`#${heading.id}`}>
                   {heading.textContent}
                 </a>
               </li>
-            }}
+            }
           </MemoMap>
         </ol>
       )
-    }, { memoKey: () => !this.#prominences.value })
+    }
   }
 
   mountedCallback() {
-    const children = bruhChildrenToNodes([this.#rendered])
+    const children = bruhChildrenToNodes(this.#rendered)
     this.replaceChildren(...children)
   }
 }

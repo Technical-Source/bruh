@@ -1,4 +1,4 @@
-import { r, reactiveDo, type MaybeReactive } from "../../../../reactive/index.mts"
+import { r, watch, untrack, isReactive, type MaybeReactive } from "../../../../reactive/index.mts"
 
 // Intuitive websocket url resolution
 export const resolveWebSocketURL = (url: URL | string = "") => {
@@ -65,7 +65,7 @@ export const handleWebSocket = (maybeReactiveWebSocket: MaybeReactive<WebSocket 
   let currentSocket: WebSocket | undefined
 
   // Account for a potentially reactive socket
-  reactiveDo(maybeReactiveWebSocket, socket => {
+  const handle = (socket: WebSocket | undefined) => {
     if (!socket) return
 
     currentSocket = socket
@@ -82,13 +82,21 @@ export const handleWebSocket = (maybeReactiveWebSocket: MaybeReactive<WebSocket 
           handlers.byType[parsed.type](parsed)
       }
     })
-  })
+  }
+  if (isReactive(maybeReactiveWebSocket))
+    watch(() => {
+      const socket = maybeReactiveWebSocket.value
+      untrack(() => handle(socket))
+    })
+  else
+    handle(maybeReactiveWebSocket)
 
   // A send function that automatically converts objects to JSON
   return (data: unknown) => {
     currentSocket?.send(
       data instanceof Blob || data instanceof ArrayBuffer || ArrayBuffer.isView(data)
-        ? data
+        // A view of a SharedArrayBuffer can't be sent, which send() reports itself
+        ? data as Blob | BufferSource
         : JSON.stringify(data)
     )
   }

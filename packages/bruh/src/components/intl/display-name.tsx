@@ -82,7 +82,7 @@ export class BruhDisplayName extends BruhCustomElementBase<BruhDisplayNameAttrib
   }
 
   mountedCallback() {
-    const children = bruhChildrenToNodes([this.#formatted])
+    const children = bruhChildrenToNodes(this.#formatted)
     this.replaceChildren(...children)
   }
 }

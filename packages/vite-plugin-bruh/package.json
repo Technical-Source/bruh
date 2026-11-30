@@ -9,6 +9,9 @@
       "default": "./dist/index.mjs"
     }
   },
+  "files": [
+    "./dist/"
+  ],
   "scripts": {
     "build": "vite build",
     "prepare": "npm run build",

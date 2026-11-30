@@ -1,4 +1,4 @@
-import { r, type SourceNode } from "../../reactive/index.mts"
+import { r, type Write } from "../../reactive/index.mts"
 import { attempt, unique } from "../../utils/index.mts"
 import { currentUrl } from "../../utils/browser.mts"
 
@@ -136,14 +136,14 @@ export const bestAvailableLocales = (available: ReadonlyArray<InputLocale>, pref
   }
 }
 
-export const browserLanguages = r() as SourceNode<ReadonlyArray<Intl.Locale>>
+export const browserLanguages = r() as Write<ReadonlyArray<Intl.Locale>>
 const reflectLanguages = () => {
   browserLanguages.value = parseLocales(navigator.languages)
 }
 reflectLanguages()
 addEventListener("languagechange", reflectLanguages)
 
-export const languagePickerLanguages = r() as SourceNode<ReadonlyArray<Intl.Locale>>
+export const languagePickerLanguages = r() as Write<ReadonlyArray<Intl.Locale>>
 const reflectLanguagePickerLanguages = () => {
   languagePickerLanguages.value = parseLocales(
     attempt(() =>

@@ -76,7 +76,16 @@ export const bruhDev = ({
 
   const urlToHtmlRenderFile = async (url = "") => {
     const resolvedRoot = root || path.resolve(config.root || "")
-    const pathname = path.join(resolvedRoot, path.normalize(url))
+    // Pages are found by path alone, without any query or hash
+    let urlPath: string
+    try {
+      urlPath = decodeURIComponent(new URL(url, "http://localhost").pathname)
+    }
+    catch {
+      return
+    }
+
+    const pathname = path.join(resolvedRoot, path.normalize(urlPath))
     const htmlRenderFiles = await getHtmlRenderFiles(path.dirname(pathname), htmlRenderFileExtention, 2)
     for (const htmlRenderFile of htmlRenderFiles) {
       const htmlRenderFileName = htmlRenderFile.replace(htmlRenderFileExtention, "")
