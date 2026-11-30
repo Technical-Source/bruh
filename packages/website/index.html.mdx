@@ -1,0 +1,97 @@
+import Layout from "./layout.tsx"
+
+export default props =>
+  <Layout {...props} title="bruh" description="A library for the web: signals, JSX that makes real DOM nodes, and small layers for state that arrives, persists, and is shared." />
+
+# bruh
+
+bruh is a library for the web: reactive values, JSX that makes real DOM nodes (and HTML on a server), and a few small layers for what every app ends up writing by hand, like values that arrive, documents that outlive the page, and state a server owns.
+
+It's a library, not a framework. There's no app object, no router, no component lifecycle of its own, and no build step you can't do without. Each part is its own import and works without the others, so you write the app, and pull in what fits.
+
+```sh
+npm init bruh
+```
+
+## The idea
+
+A program is a state machine with pure functions inside it. A page is derived state: values, values computed from them, and effects that follow them. Shared state is the same thing one step further out: what an authority last said, with what's proposed here and not yet answered laid over it.
+
+bruh gives those ideas small shapes, and leaves the rest to the platform. A component is a function, an element is an `HTMLElement`, a request is a `Request`, a stop is an `AbortSignal`, and a server is a fetch handler. Where a default is a guess, it's a good one you can override.
+
+## A tour
+
+A value to write is `r(value)`, one derived from what it reads is `r(() => …)`, and `watch` runs again whenever what it read changes. JSX makes the elements themselves, and a reactive child or attribute keeps itself up to date:
+
+```tsx
+import { r } from "bruh/reactive"
+
+const count = r(0)
+const isEven = r(() => count.value % 2 === 0)
+
+document.body.append(
+  <button onclick={() => count.value++} class={{ even: isEven }}>
+    Clicked {count} times
+  </button>
+)
+```
+
+What a run makes lasts until the next run. What should outlast it is made in a `Scope`, which also has a signal for whatever takes one:
+
+```ts
+import { r, watch, getScope, Scope, runIn } from "bruh/reactive"
+
+const url = r("/stops.json")
+const scope = new Scope()
+runIn(scope, () => watch(() => {
+  // Aborted once this run is superseded, or the scope is disposed
+  const { signal } = getScope()!
+  fetch(url.value, { signal }).then(response => response.json(), () => {})
+}))
+scope.dispose()
+```
+
+The same JSX renders HTML on a server, streamed, with a promise anywhere a value could be reactive in the browser ([JSX on the server](/dom/server)).
+
+## The layers
+
+Each layer is one entry point, made from the core and the platform, and small enough to read:
+
+| Import | For | What's in it |
+|---|---|---|
+| [`bruh/time`](/time/) | values that arrive | `resource`, `poll`, `sampled`, `every`, `frame`, `backoff`, `whileOnline` |
+| [`bruh/json`](/json/) | JSON that arrives | `parsed`, `isComplete`, `stringified` |
+| [`bruh/kept`](/kept/) | what outlives the page | `kept`, `inCache` |
+| [`bruh/replica`](/replica/) | state an authority owns, edited here | `replica` |
+| [`bruh/merge`](/merge/) | data nobody has to decide | `merging`, `written`, `absorbed`, `merged` |
+| [`bruh/propose`](/propose/) | data one party decides | `proposing`, `propose`, `decide` |
+| [`bruh/rpc`](/rpc/) | server functions | `serve`, `context`, `remote`, `withOptions`, `Refused` |
+| [`bruh/socket`](/socket/) | a socket kept open | `connected`, `webSocketURL` |
+| [`bruh/sw`](/sw/) | offline | `shell`, and the manifest functions |
+
+A shared document, say a room's members, is a replica: a policy for how its kind of data works, a document in memory or kept for every tab, and a function that sends. bruh owns the exchange (one at a time, retried, coalescing what's edited meanwhile) and the status:
+
+```ts
+import { replica } from "bruh/replica"
+import { proposing, propose, type Queue } from "bruh/propose"
+
+type Room = { peers: Record<string, string> }
+type Rename = { name: string }
+
+const room = replica(proposing((room: Room, { name }: Rename, by: string) =>
+  room.peers[by] ? { state: { peers: { ...room.peers, [by]: name } } } : { refused: "Join first" }
+), {
+  initial: { state: { peers: {} }, v: 0, n: 0, pending: {}, refused: {} } as Queue<Room, Rename>,
+  send:    async (sent, signal) => (await fetch("/room", { method: "POST", body: JSON.stringify(sent), signal })).json()
+})
+
+const outcome = await room.edit(queue => propose(queue, "rename", { name: "Ana" }))
+if (outcome.kind === "refused")
+  console.log(outcome.reason)
+```
+
+A refusal is a value, not an exception. So is an outcome nobody can know yet: the edit stays pending, shown as if it took, until the authority says.
+
+## Where it runs
+
+Current browsers, and any server with `Request`, `Response`, and streams: Workers, Deno, Bun, and Node. The [polyfills](/polyfills/) cover what older Safari lacks. TypeScript is optional, but the types are the docs you'll read most: every example here is checked against them, so hover a name to see its type.

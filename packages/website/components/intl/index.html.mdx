@@ -1,0 +1,71 @@
+import Layout from "../../layout.tsx"
+
+export default props =>
+  <Layout {...props} title="Intl elements" description="bruh's Intl elements: dates, times, numbers, plurals, lists, and names, formatted for whoever's reading." />
+
+# Intl elements
+
+Elements that format what's in them for whoever's reading, with the browser's own `Intl`: dates and times, relative times, numbers, plurals, lists, and names of languages and regions. Each is its own import, and its attributes are the `Intl` formatter's options, dashed.
+
+```ts
+import "bruh/components/intl/date-time"
+import "bruh/components/intl/number"
+```
+
+## Locales
+
+Each formats in the first locale it can of its `locales` attribute, then the reader's: a `?language=` or `?locale=` in the URL, the language picker's choice, and the browser's languages, in that order. They follow changes to any of them, as `userLanguages` (`bruh/components/intl/utils`) does.
+
+```html live
+<bruh-language-picker languages="en-US fr es zh-Hans ar"></bruh-language-picker>
+```
+
+## Dates and times
+
+`<bruh-date-time>` formats `date` (ISO 8601 or epoch ms), or the range to `end-date`. With `hide-redundant-options`, it leaves out what the reader can assume, like today's date or this year:
+
+```html live
+<bruh-date-time date="2026-12-01T17:00:00Z" date-style="full" time-style="short"></bruh-date-time>
+<br>
+<bruh-date-time date="2026-12-01T17:00:00Z" end-date="2026-12-01T18:15:00Z" hour="numeric" minute="2-digit" time-zone="America/New_York"></bruh-date-time>
+```
+
+`<bruh-relative-time>` says how long ago a date was, or how soon it will be, as of `now` or of when it renders. It keeps no clock of its own, so a page that wants it to move on gives it a `now` that does, like a [sampled](/time/#sampling) clock:
+
+```html live
+<bruh-relative-time date="2026-11-29T12:00:00Z" now="2026-11-30T12:00:00Z" numeric="auto"></bruh-relative-time>
+```
+
+## Numbers and plurals
+
+`<bruh-number>` formats `number`, or the range to `end-number`:
+
+```html live
+<bruh-number number="1234.5" format-style="currency" currency="USD"></bruh-number>
+<br>
+<bruh-number number="3" end-number="5" format-style="unit" unit="kilometer" unit-display="long"></bruh-number>
+```
+
+`<bruh-plural>` shows the child for its number's plural category, like `slot="one"`, falling back to `slot="other"`. A child for an exact number, like `slot="=0"`, comes first:
+
+```html live
+<bruh-plural number="1"><span slot="=0">No stops</span><span slot="one">One stop</span><span slot="other">Some stops</span></bruh-plural>
+```
+
+## Lists and names
+
+`<bruh-list>` joins its children as a list, like "a, b, and c" in English:
+
+```html live
+<bruh-list type="conjunction"><span>Durham</span><span>Dover</span><span>Portsmouth</span></bruh-list>
+```
+
+`<bruh-display-name>` is the name of a language, region, script, or currency, by its `code` and `type`:
+
+```html live
+<bruh-display-name type="language" code="fr-CA"></bruh-display-name>
+<br>
+<bruh-display-name type="region" code="JP"></bruh-display-name>
+```
+
+Each sets `lang` and `dir` on what it renders, so a name in another script reads the right way around.

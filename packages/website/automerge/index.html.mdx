@@ -1,0 +1,59 @@
+import Layout from "../layout.tsx"
+
+export default props =>
+  <Layout {...props} title="Automerge as a policy" description="Automerge's sync protocol as a bruh/replica policy, where nobody decides: six plain functions over its document and sync state." />
+
+# Automerge as a policy
+
+[Automerge](https://automerge.org) is for data where nobody decides: every peer's change merges, so nothing is ever refused. Its sync protocol fits a [replica](/replica/) as a policy of six plain functions, with no adapter of bruh's. An edit is accepted once the peer has it.
+
+The document is Automerge's document with its sync state, since Automerge's sync state records what was sent, so sending changes the document. That's what a policy's `sent` is for:
+
+```ts
+import * as Automerge from "@automerge/automerge"
+import type { Policy } from "bruh/replica"
+
+type Count = { count: number }
+type Synced = { doc: Automerge.Doc<Count>, sync: Automerge.SyncState }
+
+const automerge: Policy<Synced, Count, Uint8Array, Uint8Array> = {
+  view:      ({ doc }) => doc,
+  isPending: ({ doc, sync }) => !Automerge.hasOurChanges(doc, sync) || Automerge.generateSyncMessage(doc, sync)[1] !== null,
+  toSend:    ({ doc, sync }) => Automerge.generateSyncMessage(doc, sync)[1] ?? undefined,
+  sent:      ({ doc, sync }) => ({ doc, sync: Automerge.generateSyncMessage(doc, sync)[0] }),
+  taken:     ({ doc, sync }, message) => {
+    const [next, after] = Automerge.receiveSyncMessage(doc, sync, message)
+    return { doc: next, sync: after }
+  },
+  outcome:   () => ({ doc, sync }) => Automerge.hasOurChanges(doc, sync) ? { kind: "accepted" } : undefined
+}
+```
+
+An empty send queue can mean a message is in flight. `hasOurChanges` checks what the peer has acknowledged. This policy waits until the peer confirms the current document, so an edit can wait for later edits too.
+
+Use one sync state per peer session. This example assumes an open, reliable, ordered binary channel with a single peer. On a new connection, keep the document and start a fresh sync state. A failed send after `sent` advanced that state also needs a fresh handshake.
+
+```ts
+import * as Automerge from "@automerge/automerge"
+import type { Policy } from "bruh/replica"
+type Count = { count: number }
+type Synced = { doc: Automerge.Doc<Count>, sync: Automerge.SyncState }
+declare const automerge: Policy<Synced, Count, Uint8Array, Uint8Array>
+// ---cut---
+import { replica } from "bruh/replica"
+
+function countOn(open: WebSocket, doc: Automerge.Doc<Count>) {
+  const count = replica(automerge, {
+    initial: { doc, sync: Automerge.initSyncState() },
+    send: message => open.send(new Uint8Array(message))
+  })
+  open.binaryType = "arraybuffer"
+  open.addEventListener("message", ({ data }) => void count.take(new Uint8Array(data)))
+  void count.sync()
+  return count
+}
+```
+
+Edit with `count.edit(({ doc, sync }) => ({ doc: Automerge.change(doc, d => { d.count += 1 }), sync }))`. For concurrent increments that add together, use Automerge's counter type. Concurrent writes of a plain number resolve to one value on both peers.
+
+Automerge's WebAssembly needs a bundler plugin to load in a browser, like [vite-plugin-wasm](https://www.npmjs.com/package/vite-plugin-wasm).
