@@ -1,0 +1,69 @@
+import Layout from "../layout.tsx"
+
+export default props =>
+  <Layout {...props} title="bruh/json" description="bruh/json: one JSON value while its text arrives, read as reactive values that grow with it, and written a piece at a time." />
+
+# bruh/json
+
+`bruh/json` is one JSON value while its text arrives, like a model's answer: read as reactive values that grow with it, and written a piece at a time. A sequence of values is an array that arrives an element at a time.
+
+## Reading
+
+`parsed(text)` reads a stream of text or bytes, like a response's body. It yields the value once its type is known, then fills it in as the rest arrives: a string, an array, or an object is a reactive value that grows, and a number, boolean, or null arrives whole. Under a [resource](/time/#resources), the value is partial until the text has all arrived:
+
+```ts
+import { r } from "bruh/reactive"
+import { resource } from "bruh/time"
+import { parsed, isComplete } from "bruh/json"
+
+type Reply = { steps: { text: string }[] }
+const question = r("How do I get to the MUB?")
+
+const reply = resource(question, async function* (question, signal) {
+  const response = await fetch(`/ask?q=${encodeURIComponent(question)}`, { signal })
+  yield* parsed<Reply>(response.body!, { signal })
+})
+
+// The steps so far, each a value that grows
+const steps = r(() => reply.last.value?.value.value.steps?.value ?? [])
+const firstIsDone = r(() => steps.value[0] !== undefined && isComplete(steps.value[0]))
+```
+
+An object gains each property as its value starts, so every property is optional until then. A string is only as much of itself as has arrived, so it's any string (`"tool"` is on its way to `"tool-result"`): check it's complete, or one you expect, before narrowing on it. `isComplete(value)` is tracked as a read is, and throws why the text failed if it failed first.
+
+Read on its own, `parsed` yields once, and leaving the loop early, or aborting `signal`, cancels the text:
+
+```ts
+import { parsed } from "bruh/json"
+
+declare const response: Response
+declare const render: (reply: unknown) => void
+// ---cut---
+for await (const reply of parsed(response.body!, { signal: AbortSignal.timeout(30_000) }))
+  render(reply)
+```
+
+## Writing
+
+`stringified()` writes one value a piece at a time, as its `stream` of bytes. A container or a string can be opened and written as it comes, and the next entry, or closing it, closes it. `ready` waits while the reader is behind, and rejects once it's gone:
+
+```ts
+import { stringified } from "bruh/json"
+
+declare const model: AsyncIterable<string>
+// ---cut---
+const json = stringified()
+const text = json.object().array("steps").object().string("text")
+
+const writing = (async () => {
+  for await (const delta of model) {
+    text.write(delta)
+    await json.ready
+  }
+  json.close() // or json.abort(error), which fails it for the reader
+})()
+
+const response = new Response(json.stream, { headers: { "content-type": "application/json" } })
+```
+
+`add(value)` writes a whole value as `JSON.stringify` would, and `raw()` writes JSON text as it comes, as a model writing JSON does. A [server function](/rpc/) can return `json.stream` as its result.

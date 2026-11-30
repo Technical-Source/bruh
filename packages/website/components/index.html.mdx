@@ -1,0 +1,81 @@
+import Layout from "../layout.tsx"
+
+export default props =>
+  <Layout {...props} title="Custom elements" description="bruh's base classes for custom elements: typed lifecycle callbacks, and attributes as parsed reactive values." />
+
+# Custom elements
+
+A component that needs to be an element, to be used from HTML or another framework, is a custom element. bruh gives two base classes for writing one, and its own elements ([the aside's contents](/components/aside-toc), [the Intl elements](/components/intl/)) are made of them.
+
+## `CustomElement`
+
+`HTMLElement` with the custom element callbacks and statics typed, so they're checked and documented as you write them: `observedAttributes`, `formAssociated`, `disabledFeatures`, `connectedCallback`, `attributeChangedCallback`, `connectedMoveCallback`, and the form callbacks.
+
+```ts
+import { CustomElement } from "bruh/components/custom-elements"
+
+class Clock extends CustomElement {
+  static observedAttributes = ["time-zone"]
+
+  attributeChangedCallback(name: string, _: string | null, value: string | null) {
+    this.textContent = new Date().toLocaleTimeString([], { timeZone: value ?? undefined })
+  }
+}
+customElements.define("x-clock", Clock)
+```
+
+## `BruhCustomElementBase`
+
+Each observed attribute is a reactive value, parsed as you say, and `mountedCallback` runs the first time the element is connected, in the scope it was made in. So an element made in JSX is cleaned up with what made it:
+
+```tsx
+import { r } from "bruh/reactive"
+import { BruhCustomElementBase } from "bruh/components/custom-elements"
+
+class Countdown extends BruhCustomElementBase<{ seconds: number, label: string }> {
+  static observedAttributes = ["seconds", "label"]
+  static bruh = {
+    parseAttributes: {
+      seconds: (raw: string | null) => Number(raw ?? 0)
+    }
+  }
+
+  mountedCallback() {
+    const { seconds, label } = this.bruh.attributes
+    const text = r(() => `${label.value ?? "Left"}: ${seconds.value ?? 0} s`)
+    this.replaceChildren(<span>{text}</span>)
+  }
+}
+customElements.define("x-countdown", Countdown)
+```
+
+A parser that throws gives `undefined`, as does an attribute that's missing. An element that overrides `connectedCallback` calls `super.connectedCallback()`.
+
+To type an element's tag in JSX, add it to `HTMLElementTagNameMap` and its attributes to html-info's map:
+
+```ts
+import { CustomElement } from "bruh/components/custom-elements"
+class Countdown extends CustomElement {}
+// ---cut---
+declare global {
+  interface HTMLElementTagNameMap {
+    "x-countdown": Countdown
+  }
+}
+declare module "html-info" {
+  interface HTMLTagToAttributes {
+    "x-countdown": { seconds?: `${number}`, label?: string }
+  }
+}
+```
+
+## Helpers
+
+`MemoMap` (`bruh/components/misc`) renders a list by key, as [JSX in the browser](/dom/browser#lists) shows. `spaceSeparated` (`bruh/components/utils`) splits an attribute's space separated tokens, as HTML defines them, and gives `undefined` for a missing attribute:
+
+```ts
+import { spaceSeparated } from "bruh/components/utils"
+
+spaceSeparated(" en-US  fr ") // ["en-US", "fr"]
+spaceSeparated(null)          // undefined
+```

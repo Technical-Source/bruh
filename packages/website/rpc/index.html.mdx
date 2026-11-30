@@ -1,0 +1,140 @@
+import Layout from "../layout.tsx"
+
+export default props =>
+  <Layout {...props} title="bruh/rpc" description="bruh/rpc: server functions as plain async functions, served by a fetch handler and called by the client as though they were here." />
+
+# bruh/rpc
+
+Server functions are plain async functions, with the same signature on the server and the client. `serve` answers them as a fetch handler, so mounting them is a line wherever a server takes one, and `remote` calls them. The wire is plain JSON, so any server can answer it.
+
+## A server function
+
+```ts
+// @filename: profile.server.mts
+// ---cut---
+import { context } from "bruh/rpc"
+
+type Env = { BIOS: { put(key: string, value: string): Promise<void> } }
+
+export const setBio = async (bio: string) => {
+  const { request, env } = context<{ env: Env }>() // before the first await
+  if (bio.length > 160)
+    return { refused: "Too long" } // a refusal it expects is its value
+  await env.BIOS.put(request.headers.get("cf-connecting-ip") ?? "", bio)
+  return { bio }
+}
+```
+
+`context()` is the call's request, with whatever the server passed `serve` beside it. It's there until the function's first `await`, as `getScope()` is, so read it first and keep what you need. Calls served at once each see their own, and a function calling another before it awaits shares it. That rule is the same one `getScope()` follows, and once AsyncContext is in JavaScript, `context()` can follow a call through its awaits, with no change to how it's read.
+
+## By hand
+
+The server serves a module's functions under a base:
+
+```ts
+// @filename: profile.server.mts
+type Env = { BIOS: { put(key: string, value: string): Promise<void> } }
+export const setBio = async (bio: string) => ({ bio })
+// @filename: worker.mts
+// ---cut---
+import { serve } from "bruh/rpc"
+import * as profile from "./profile.server.mts"
+
+type Env = { ASSETS: { fetch(request: Request): Promise<Response> } }
+
+const rpc = serve<{ env: Env }>(profile, { base: "/rpc", fallback: (request, given) => given!.env.ASSETS.fetch(request) })
+export default { fetch: (request: Request, env: Env) => rpc(request, { env }) }
+```
+
+The client calls them under the same base, typed by the module itself, so a function's type is what its caller calls:
+
+```ts
+// @filename: profile.server.mts
+export const setBio = async (bio: string) => bio.length > 160 ? { refused: "Too long" } : { bio }
+// @filename: page.mts
+// ---cut---
+import { remote, withOptions } from "bruh/rpc"
+import type * as profile from "./profile.server.mts"
+
+const api = remote<typeof profile>("/rpc", { headers: () => ({ authorization: `Bearer ${localStorage.getItem("token")}` }) })
+
+const answer = await withOptions(api.setBio, { signal: AbortSignal.timeout(10_000) })("Bring a racket")
+if ("refused" in answer)
+  console.log(answer.refused)
+```
+
+`remote` takes a `fetch` to call with, for tests, service bindings, and other origins, and `headers`, given or made for each call. `withOptions(f, { signal, headers })` adds to them per call, for one function or an object of them.
+
+## With the plugin
+
+With [vite-plugin-bruh](/vite/#server-functions), a module named `*.server.mts` is the stub when the page imports it, so the page imports the functions themselves:
+
+```ts
+// @filename: profile.server.mts
+export const setBio = async (bio: string) => bio.length > 160 ? { refused: "Too long" } : { bio }
+// @filename: page.mts
+// ---cut---
+import { setBio } from "./profile.server.mts"
+
+await setBio("Bring a racket")
+```
+
+On the server, `virtual:bruh/rpc` gives the functions the app's other modules import from server modules, and the base:
+
+```ts
+/// <reference types="vite-plugin-bruh/virtual" />
+// ---cut---
+import { serve } from "bruh/rpc"
+import { functions, base } from "virtual:bruh/rpc"
+
+const rpc = serve(functions, { base })
+```
+
+So a function nothing imports isn't served, and two modules exporting one name fail the build rather than shadow each other. Imports are found in the source under Vite's root, resolved as Vite resolves them, and not by following what a page can reach: a function imported through a barrel no page uses, or through `import * as`, is served too. Each function checks who's asking itself, and where the surface must be exact, pass `serve` your own object instead. Where the server is typechecked apart from the page, as a Worker is, the page takes the server module's types from declarations.
+
+## Mounting
+
+`serve` gives `(request, context?) => Promise<Response>`, which is a server anywhere:
+
+```ts
+import { serve } from "bruh/rpc"
+declare const functions: Record<string, (...args: any[]) => unknown>
+// ---cut---
+const rpc = serve(functions)
+
+// A Worker, or a Durable Object's fetch
+export default { fetch: (request: Request, env: unknown) => rpc(request, { env }) }
+```
+
+```ts
+import { serve } from "bruh/rpc"
+declare const functions: Record<string, (...args: any[]) => unknown>
+// ---cut---
+import { Hono } from "hono"
+
+const rpc = serve(functions)
+const app = new Hono()
+// Each function can read Hono's context as context<{ c: Context }>().c
+app.post("/rpc/*", c => rpc(c.req.raw, { c }))
+```
+
+Node has no fetch server of its own, so it takes one that adapts, like `@hono/node-server`'s or srvx's. Bun and Deno take `rpc` itself:
+
+```ts
+import { serve } from "bruh/rpc"
+declare const functions: Record<string, (...args: any[]) => unknown>
+// ---cut---
+import { serve as listen } from "@hono/node-server"
+
+const rpc = serve(functions)
+listen({ fetch: request => rpc(request), port: 3000 })
+// Bun.serve({ fetch: rpc }), or Deno.serve(rpc)
+```
+
+## The wire
+
+A call is `POST <base>/<name>` with a JSON array of its arguments, answered with JSON, or 204 for nothing. A function that returns a `ReadableStream` is answered with it as the body, read back as a stream (as [bruh/json](/json/)'s `parsed` reads one), and one that returns a `Response` is answered with it as it is. A trailing `undefined` argument is left out, and the function gets it as `undefined` all the same.
+
+A function that throws a `Response` is answered with it, as to refuse a malformed call. A 4xx other than 408 and 429 reaches the caller as a `Refused`, with the response's text as its message, since the call surely didn't happen. Anything else is another error, since it may have. A refusal a function expects, like a wrong code, is better as its return value, which its caller's types then make it handle.
+
+`serve` answers only POSTs of JSON, so another site's form can't call a function, and refuses another site's request (by `Sec-Fetch-Site`) unless it's given `crossSite: true`.

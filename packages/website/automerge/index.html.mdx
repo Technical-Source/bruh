@@ -1,0 +1,69 @@
+import Layout from "../layout.tsx"
+
+export default props =>
+  <Layout {...props} title="Automerge as a policy" description="Automerge's sync protocol as a bruh/replica policy, where nobody decides: six plain functions over its document and sync state." />
+
+# Automerge as a policy
+
+[Automerge](https://automerge.org) is for data where nobody decides: every peer's change merges, so nothing is ever refused. Its sync protocol fits a [replica](/replica/) as a policy of six plain functions, with no adapter of bruh's. An edit is accepted once the peer has it.
+
+The document is Automerge's document with its sync state, since Automerge's sync state records what was sent, so sending changes the document. That's what a policy's `sent` is for:
+
+```ts
+import * as Automerge from "@automerge/automerge"
+import type { Policy } from "bruh/replica"
+
+type Count = { count: number }
+type Synced = { doc: Automerge.Doc<Count>, sync: Automerge.SyncState }
+
+/** Whether the peer has everything here: there's nothing more to send it */
+const peerHas = ({ doc, sync }: Synced) =>
+  Automerge.generateSyncMessage(doc, sync)[1] === null
+
+const automerge: Policy<Synced, Count, Uint8Array, Uint8Array> = {
+  view:      ({ doc }) => doc,
+  isPending: synced => !peerHas(synced),
+  toSend:    ({ doc, sync }) => Automerge.generateSyncMessage(doc, sync)[1] ?? undefined,
+  sent:      ({ doc, sync }) => ({ doc, sync: Automerge.generateSyncMessage(doc, sync)[0] }),
+  taken:     ({ doc, sync }, message) => {
+    const [next, after] = Automerge.receiveSyncMessage(doc, sync, message)
+    return { doc: next, sync: after }
+  },
+  outcome:   () => now => peerHas(now) ? { kind: "accepted" } : undefined
+}
+```
+
+`Automerge.change` is the edit, and a socket carries the messages both ways, so `send` gives no answer and each message heard is taken in:
+
+```ts
+import * as Automerge from "@automerge/automerge"
+import type { Policy } from "bruh/replica"
+type Count = { count: number }
+type Synced = { doc: Automerge.Doc<Count>, sync: Automerge.SyncState }
+declare const automerge: Policy<Synced, Count, Uint8Array, Uint8Array>
+// ---cut---
+import { replica } from "bruh/replica"
+import { connected } from "bruh/socket"
+import { watch } from "bruh/reactive"
+
+const socket = connected("/count/sync")
+const count = replica(automerge, {
+  initial: { doc: Automerge.from<Count>({ count: 0 }), sync: Automerge.initSyncState() },
+  send:    message => void socket.peek()?.send(new Uint8Array(message))
+})
+
+watch(() => {
+  const open = socket.value
+  if (!open)
+    return
+  open.binaryType = "arraybuffer"
+  open.addEventListener("message", ({ data }) => void count.take(new Uint8Array(data)))
+  void count.sync()
+})
+
+await count.edit(({ doc, sync }) => ({ doc: Automerge.change(doc, d => { d.count += 1 }), sync }))
+```
+
+The replica's laws are tested with Automerge as its policy: two peers editing at once, with no one deciding, each edit accepted once the other has it, and both ending the same. A plain number's concurrent writes each keep one winner, the same on both; Automerge's own counter type would add them up.
+
+Automerge's WebAssembly needs a bundler plugin to load in a browser, like [vite-plugin-wasm](https://www.npmjs.com/package/vite-plugin-wasm).

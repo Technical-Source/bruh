@@ -1,0 +1,15 @@
+// bruhjs.com: the built site as static assets, on the existing Worker named bruh, with nothing of its own to run
+{
+  "name": "bruh",
+  "compatibility_date": "2026-11-20",
+  // Only bruhjs.com, not a workers.dev address too
+  "workers_dev": false,
+  "assets": {
+    "directory": "./dist",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page"
+  },
+  "routes": [
+    { "pattern": "bruhjs.com", "custom_domain": true }
+  ]
+}

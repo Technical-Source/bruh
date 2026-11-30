@@ -1,0 +1,301 @@
+@import "@wooorm/starry-night/style/dark";
+
+*, ::after, ::before {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border: 0 solid;
+  color: inherit;
+  font-family: inherit;
+  overflow-wrap: break-word;
+}
+
+:root {
+  --page-margin: clamp(1rem, 6vw, 4rem);
+  --header-block-size: 3.5rem;
+
+  --ink:    oklch(24% 0.01 278);
+  --muted:  oklch(48% 0.02 278);
+  --paper:  oklch(98% 0.01 220);
+  --rule:   oklch(88% 0.01 220);
+  --code:   oklch(22% 0.01 278);
+  --accent: oklch(55% 0.22 255);
+  --mark:   oklch(92% 0.23 107 / 60%);
+
+  color-scheme: light;
+  font-family: ui-sans-serif, system-ui, Helvetica, sans-serif;
+  color: var(--ink);
+  background:
+    radial-gradient(circle 100vmax at 0% 0%, oklch(92% 0.025 275 / 80%), transparent),
+    radial-gradient(circle 100vmax at 100% 100%, oklch(88% 0.11 360 / 40%), transparent),
+    var(--paper);
+  background-attachment: fixed;
+  accent-color: var(--accent);
+  scroll-padding-block-start: calc(var(--header-block-size) + 1rem);
+}
+
+body {
+  min-block-size: 100svh;
+  font-size: clamp(1rem, 0.95rem + 0.25vw, 1.125rem);
+  line-height: 1.6;
+}
+
+::selection {
+  background-color: var(--mark);
+}
+
+a {
+  color: var(--accent);
+  text-underline-offset: 0.15em;
+}
+
+h1, h2, h3 {
+  line-height: 1.25;
+  text-wrap: balance;
+}
+
+h1 {
+  font-size: clamp(2rem, 1.5rem + 2vw, 2.75rem);
+  margin-block-end: 0.5em;
+}
+
+h2 {
+  font-size: 1.5em;
+  margin-block: 1.75em 0.5em;
+}
+
+h3 {
+  font-size: 1.2em;
+  margin-block: 1.5em 0.5em;
+}
+
+p, ul, ol, table, code- {
+  margin-block-end: 1em;
+}
+
+ul, ol {
+  padding-inline-start: 1.4em;
+}
+
+li + li {
+  margin-block-start: 0.25em;
+}
+
+table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 0.9em;
+}
+
+th, td {
+  padding: 0.4em 0.75em 0.4em 0;
+  border-block-end: 1px solid var(--rule);
+  text-align: start;
+  vertical-align: top;
+}
+
+code {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 0.875em;
+}
+
+:not(pre) > code {
+  padding: 0.1em 0.3em;
+  border-radius: 0.3em;
+  background: oklch(24% 0.01 278 / 7%);
+}
+
+pre {
+  overflow-x: auto;
+  padding: 0.9em 1em;
+  border-radius: 0.6em;
+  color: var(--paper);
+  background: var(--code);
+  line-height: 1.5;
+  tab-size: 2;
+}
+
+code- {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20em), 1fr));
+  gap: 1em;
+
+  & > div:not([slot]) {
+    min-inline-size: 0;
+  }
+
+  & [slot=rendered] {
+    padding: 0.9em 1em;
+    border: 1px solid var(--rule);
+    border-radius: 0.6em;
+    background: white;
+  }
+}
+
+/* The site */
+
+header {
+  position: sticky;
+  z-index: 1;
+  inset-block-start: 0;
+  block-size: var(--header-block-size);
+  padding-inline: var(--page-margin);
+  display: flex;
+  align-items: center;
+  backdrop-filter: blur(0.75rem);
+  background: oklch(98% 0.01 220 / 80%);
+  border-block-end: 1px solid var(--rule);
+
+  & nav {
+    display: flex;
+    gap: 1.25em;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+
+  & a {
+    color: inherit;
+    text-decoration: none;
+    font-weight: 500;
+  }
+
+  & .brand {
+    font-weight: 800;
+    letter-spacing: -0.02em;
+  }
+}
+
+main {
+  container-type: inline-size;
+  padding: 2rem var(--page-margin) 4rem;
+}
+
+.docs {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 2rem;
+
+  & > article {
+    min-inline-size: 0;
+    max-inline-size: 46rem;
+  }
+
+  & > aside {
+    font-size: 0.9em;
+
+    & h2 {
+      margin-block: 1em 0.25em;
+      font-size: 0.8em;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+
+    & ul {
+      padding: 0;
+      list-style: none;
+    }
+
+    & nav a {
+      color: inherit;
+      text-decoration: none;
+
+      &[aria-current=page] {
+        color: var(--accent);
+        font-weight: 600;
+      }
+    }
+
+    /* Narrow, the pages are a list after the article, and the contents are the article's own headings */
+    & bruh-aside-toc {
+      display: none;
+    }
+  }
+}
+
+@container (inline-size > 56rem) {
+  .docs {
+    display: grid;
+    grid-template-columns: 14rem minmax(0, 1fr);
+    gap: clamp(2rem, 4cqi, 4rem);
+
+    & > aside {
+      position: sticky;
+      inset-block-start: calc(var(--header-block-size) + 1.5rem);
+      align-self: start;
+      max-block-size: calc(100svh - var(--header-block-size) - 3rem);
+      overflow-y: auto;
+
+      & bruh-aside-toc {
+        display: block;
+        margin-block: 0.4em 0.6em;
+        padding-inline-start: 0.75em;
+        border-inline-start: 2px solid var(--rule);
+        font-size: 0.95em;
+
+        & ol {
+          padding: 0;
+          list-style: none;
+        }
+
+        & li {
+          animation: prominence 1s linear paused;
+          animation-delay: calc(-1s * var(--prominence, 0));
+        }
+
+        & .bruh-aside-toc--level-3 {
+          margin-inline-start: 0.75em;
+          font-size: 0.95em;
+        }
+
+        & a {
+          color: inherit;
+          text-decoration: none;
+        }
+      }
+    }
+  }
+}
+
+@keyframes prominence {
+  from {
+    color: var(--muted);
+  }
+  to {
+    color: var(--accent);
+    font-weight: 600;
+  }
+}
+
+/* A type an example shows, on hover or a tap */
+
+.rehype-twoslash-popover-target {
+  cursor: help;
+  text-decoration: underline dotted oklch(98% 0.01 220 / 40%);
+  text-underline-offset: 0.2em;
+}
+
+.rehype-twoslash-popover {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  max-inline-size: min(40rem, calc(100vw - 1rem));
+  padding: 0.4em 0.6em;
+  border-radius: 0.4em;
+  background: oklch(30% 0.03 292);
+  color: white;
+  font-size: 0.85rem;
+  line-height: 1.4;
+  box-shadow: 0 0.2em 1em oklch(0% 0 0 / 30%);
+
+  & pre {
+    padding: 0;
+    background: none;
+    white-space: pre-wrap;
+  }
+
+  & .rehype-twoslash-popover-description {
+    margin-block-start: 0.5em;
+  }
+}

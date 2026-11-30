@@ -1,0 +1,90 @@
+import Layout from "../layout.tsx"
+
+export default props =>
+  <Layout {...props} title="The Vite plugin" description="vite-plugin-bruh: pages rendered by a module, MDX, bruh's JSX, release manifests, and server functions." />
+
+# The Vite plugin
+
+vite-plugin-bruh is the little Vite needs to build a bruh site: pages rendered by a module of yours, MDX, bruh's JSX, a release manifest in each page's head, and server functions. Everything else is Vite's.
+
+```ts
+import { defineConfig } from "vite"
+import bruh from "vite-plugin-bruh"
+
+export default defineConfig({
+  plugins: [bruh()]
+})
+```
+
+`npm init bruh` starts a site with it.
+
+## Pages
+
+A page is a module named like the page it renders, `about.html.tsx` or `about/index.html.mdx` for `/about`, whose default export gives the page's HTML, or a promise of it. In dev it's rendered on each request, and edits reload it, its imports included. In a build, every one is an input, so Vite takes the HTML it renders as though it were `about.html`, scripts and styles included:
+
+```tsx
+/** @jsxImportSource bruh/server */
+import { MetaDocument } from "bruh/server"
+
+export default () =>
+  new MetaDocument(
+    <html>
+      <head><script type="module" src="/about.mts" /></head>
+      <body><h1>About</h1></body>
+    </html>
+  ).toStringPromise()
+```
+
+`htmlRenderFileExtention` changes what counts as a page, and `root` where pages are found.
+
+## MDX
+
+A page can be MDX, with bruh's server JSX for its elements. Its default export is its layout, which gets the content as `children`. This page is one:
+
+```mdx
+import Layout from "../layout.tsx"
+
+export default props => <Layout {...props} title="The Vite plugin" />
+
+# The Vite plugin
+```
+
+`mdxOptions` go to [@mdx-js/rollup](https://mdxjs.com/packages/rollup/), for remark and rehype plugins: this site uses GFM, starry-night for highlighting, and twoslash, which checks every example against bruh's types as the site builds.
+
+## JSX
+
+The plugin sets the automatic JSX runtime, so a file only needs `jsxImportSource`, from its tsconfig or a comment: `bruh/browser` in the page's code, and `bruh/server` in what renders HTML.
+
+## Release manifests
+
+`manifest: { release }` makes each built page's head say when it was built and every file of code it can come to run, including what it imports later and its workers' scripts, which is what [bruh/sw](/sw/) keeps a page whole by:
+
+```ts
+import { defineConfig } from "vite"
+import bruh from "vite-plugin-bruh"
+
+export default defineConfig({
+  plugins: [bruh({ manifest: { release: new Date().toISOString() } })]
+})
+```
+
+A page names a data file it loads by a link with a `data-name`, and one that isn't a built asset fails the build, as a page that could never load it.
+
+## Server functions
+
+A module named `*.server.mts` is a server module. Imported by the page's code, it's only stubs that call the server through [bruh/rpc](/rpc/), with none of its code. On the server, `virtual:bruh/rpc` gives the functions the rest of the app imports, and the base to serve them under:
+
+```ts
+// @filename: profile.server.mts
+export const setBio = async (bio: string) => bio.length > 160 ? { refused: "Too long" } : { bio }
+
+// @filename: page.mts
+// ---cut---
+import { setBio } from "./profile.server.mts"
+
+const answer = await setBio("Bring a racket")
+if ("refused" in answer)
+  console.log(answer.refused)
+```
+
+A function nothing imports isn't served, so a new file is never public by its name alone. Imports are followed as Vite resolves them, through `resolve.alias` and package.json `imports` too, and MDX pages' imports count. `rpc: { base: "/api" }` changes the base from `/rpc`, `include` what counts as a server module, and `rpc: false` turns it off. [Serving them](/rpc/#with-the-plugin) is a line.

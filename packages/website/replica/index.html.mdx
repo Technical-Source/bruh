@@ -1,0 +1,157 @@
+import Layout from "../layout.tsx"
+
+export default props =>
+  <Layout {...props} title="bruh/replica" description="bruh/replica: state an authority owns, as this context has it, with what's proposed here and not yet answered laid over it." />
+
+# bruh/replica
+
+A replica is state an authority owns, as this context has it: what the authority last said, with what's proposed here and not yet answered laid over it. Once answered, an edit gives way to what the authority says, and once refused, it's gone.
+
+That's three things the app picks, and one that bruh owns:
+
+- **The policy**, which says how a kind of shared data works: [`proposing`](/propose/), one authority deciding commands; [`merging`](/merge/), last write wins; or [Automerge](/automerge/), nobody deciding.
+- **The document**, in memory, or [kept](/kept/) so every tab and the service worker share it, and what's pending in it.
+- **The transport**, a function: `fetch`, a [server function](/rpc/), a socket's `send`, or a sync message.
+- **bruh owns** what every app wrote by hand: the overlay as a value, the exchange, and the status.
+
+```ts
+import { replica } from "bruh/replica"
+import { proposing, propose, type Queue } from "bruh/propose"
+
+type Room = { peers: Record<string, string> }
+type Rename = { kind: "rename", name: string }
+
+const room = replica(proposing((room: Room, { name }: Rename, by: string) =>
+  room.peers[by] ? { state: { peers: { ...room.peers, [by]: name } } } : { refused: "Join first" }
+), {
+  initial: { state: { peers: {} }, v: 0, n: 0, pending: {}, refused: {} } as Queue<Room, Rename>,
+  send:    async (sent, signal) => (await fetch("/room", { method: "POST", body: JSON.stringify(sent), signal })).json()
+})
+
+room.value.value   // the room, with what's pending here over it
+room.pending.value // whether anything is still to be answered
+room.error.value   // why the last exchange failed, until one doesn't
+```
+
+## Edits
+
+An edit is a function of the document, as a kept document's is, so it's the policy's own plain function: `propose(queue, key, command)`, `written(device, key, value, now)`, or `Automerge.change(doc, f)`. It resolves once its outcome is known, however long that takes offline:
+
+```ts
+import { replica } from "bruh/replica"
+import { proposing, propose, type Queue } from "bruh/propose"
+
+type Rename = { name: string }
+const room = replica(proposing((names: string[], { name }: Rename) => ({ state: [...names, name] })), {
+  initial: { state: [], v: 0, n: 0, pending: {}, refused: {} } as Queue<string[], Rename>,
+  send:    async () => ({ state: [], v: 0 })
+})
+// ---cut---
+const outcome = await room.edit(queue => propose(queue, "rename", { name: "Ana" }))
+switch (outcome.kind) {
+  case "accepted": break
+  case "refused":  console.log(outcome.reason); break
+  case "replaced": break // newer edits here say what happens instead
+  case "unknown":  break // proposed as someone the authority no longer knows
+}
+```
+
+A refusal is an outcome, not an error. An edit is `replaced` only when newer edits here took the place of everything it did (each key it wrote, or each command it proposed) before it was answered; otherwise its outcome is what became of the rest. So `replaced` always means nothing of that edit is left to happen. `unknown` comes only where the authority can forget who a proposer is, as a room does when a socket reconnects as someone new.
+
+Waiting can be stopped with a `signal`, as a tap handler offline might, and the edit stays pending all the same.
+
+## The exchange
+
+Exchanges go one at a time. Edits made while one is in flight go together in the next, or together after `wait` ms, and it goes again while the authority answers something new. One that fails leaves everything pending, sets `error`, and is sent again on `retry`: by default a backoff from 1 s to a minute that waits while the browser is offline. Nothing rejects, but a strict kept document that can't take an edit.
+
+| Option | What it does |
+|---|---|
+| `send` | sends a message, giving the answer, or nothing where answers come by `take` |
+| `initial` or `kept` | the document, in memory or kept |
+| `retry` | a cadence to send again on after a failure |
+| `retries` | how many times in a row before it stops trying |
+| `timeout` | ms an exchange may take before it's given up on |
+| `wait` | ms an edit waits before it's sent, so edits made in a row go together |
+
+`sync()` exchanges now, whether or not anything is pending, as on load, coming online, or a new socket. It resolves once an exchange begun after it was called is done, with the ones its answer leads to, and gives why the last of them failed, or `undefined`. It never rejects, and an exchange already under way is someone else's.
+
+## Answers heard without asking
+
+Where answers come over a socket, `send` returns nothing, and `take(answer)` takes each one in, whether it answers what was sent or tells everyone of a change. This is a room in ccall, shortened:
+
+```ts
+import { replica } from "bruh/replica"
+import { proposing, propose, type Queue, type Transition } from "bruh/propose"
+import { connected } from "bruh/socket"
+import { watch } from "bruh/reactive"
+
+type Room = { peers: Record<string, { name: string }> }
+type Command = { kind: "join" | "rename", name: string }
+declare const commanded: Transition<Room, Command>
+// ---cut---
+const socket = connected(`/c/abc/sync`)
+const room = replica(proposing(commanded), {
+  initial: { state: { peers: {} }, v: 0, n: 0, pending: {}, refused: {} } as Queue<Room, Command>,
+  send:    sent => void socket.peek()?.send(JSON.stringify(sent))
+})
+
+watch(() => {
+  const open = socket.value
+  if (!open)
+    return
+  open.addEventListener("message", ({ data }) => void room.take(JSON.parse(data)))
+  void room.sync()
+})
+
+const join = (name: string) =>
+  room.edit(queue => propose(queue, "join", { kind: "join", name }))
+```
+
+## Policies
+
+A policy is six plain functions over the app's document `D`, shown as `V`, sending `M`, and answered with `A`:
+
+```ts
+import type { Outcome } from "bruh/replica"
+// ---cut---
+type Policy<D, V, M, A> = {
+  /** What's shown: what the authority last said, with what's pending over it */
+  view(doc: D): V
+  /** Whether anything is still to be answered */
+  isPending(doc: D): boolean
+  /** What to send now, or undefined for nothing */
+  toSend(doc: D): M | undefined
+  /** The document once a message is sent, for a protocol that keeps track of what it sent */
+  sent?(doc: D, message: M): D
+  /** An answer taken in: one to what was sent, or one heard without asking */
+  taken(doc: D, answer: A, sent: M | undefined): D
+  /** How the edit from `before` to `after` turned out as of `now`, or undefined while it's pending */
+  outcome(before: D, after: D): (now: D) => Outcome | undefined
+}
+```
+
+So an app's own rule is a spread over one. notunh keeps its settings merged by writer, but takes a newer format's value first:
+
+```ts
+import { replica } from "bruh/replica"
+import { merging, type Device, type Entries } from "bruh/merge"
+import { kept, inCache } from "bruh/kept"
+
+declare const takenByVersion: (device: Device, sent: Entries, answer: Entries) => Device
+declare const exchange: (sent: Entries, signal: AbortSignal) => Promise<Entries>
+// ---cut---
+const things = kept<Device>(inCache({ cache: "app", key: "/prefs.json" }), {
+  version:    1,
+  initial:    () => ({ by: crypto.randomUUID(), entries: {}, unsent: [] }),
+  durability: "relaxed"
+})
+
+const prefs = replica({ ...merging, taken: (device: Device, answer: Entries, sent?: Entries) => takenByVersion(device, sent ?? {}, answer) }, {
+  kept:    things,
+  wait:    500,
+  timeout: 15_000,
+  send:    exchange
+})
+```
+
+A [resource](/time/#resources) is the read-only case, and they share words: `pending`, `error`, `retry`, `retries`, `timeout`, and a `signal` that stops a wait. A resource is driven by an input, and a replica by edits.

@@ -1,0 +1,58 @@
+import Layout from "../layout.tsx"
+
+export default props =>
+  <Layout {...props} title="bruh/socket" description="bruh/socket: a WebSocket kept open, as a reactive value of the open socket, with backoff, a keepalive, and closing with its scope." />
+
+# bruh/socket
+
+`connected(url)` is a WebSocket kept open, as a reactive value: the open socket, or `undefined` while there's none. It's reactive because the socket itself changes every time it reconnects.
+
+```ts
+import { watch } from "bruh/reactive"
+import { connected } from "bruh/socket"
+
+const socket = connected("/c/abc/sync") // ws: or wss: as the page is
+
+watch(() => {
+  const open = socket.value
+  if (!open)
+    return
+  open.send("hello")
+  const heard = ({ data }: MessageEvent) => console.log(data)
+  open.addEventListener("message", heard)
+  return () => open.removeEventListener("message", heard)
+})
+```
+
+Nothing opens until the value is first read, and the socket closes with the current scope.
+
+## Staying open
+
+A socket that's lost is tried again, backing off from a quarter second to 16 s. It's lost when it closes, and when it goes quiet: by default it sends `"ping"` every 20 s, and takes a socket that hears nothing within 10 s as dead, as a phone that changed networks may keep one open without noticing. One that isn't open within 30 s is given up on too. A Durable Object answers the ping with `setWebSocketAutoResponse`, without waking.
+
+| Option | What it does |
+|---|---|
+| `protocols` | the subprotocols to ask for |
+| `open` | makes each socket, as for a credential or a hello the app waits for first |
+| `retry` | a [cadence](/time/#cadences) to try again on |
+| `alive` | `{ send, every, within }`, or `false` for no keepalive |
+
+A browser can't set a socket's headers, so a credential goes in a cookie, the URL, or a first message, which `open` can wait for:
+
+```ts
+import { connected } from "bruh/socket"
+
+declare const token: () => Promise<string>
+// ---cut---
+const socket = connected("/sync", {
+  open: async (url, signal) => {
+    url.searchParams.set("token", await token())
+    signal.throwIfAborted()
+    return new WebSocket(url)
+  }
+})
+```
+
+`webSocketURL(url)` is a URL as a page means it: relative to the page, and `ws:` or `wss:` to match it.
+
+What a socket carries is the app's own protocol. To keep shared state over one, make it a [replica](/replica/#answers-heard-without-asking)'s transport.

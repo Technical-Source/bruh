@@ -1,0 +1,22 @@
+import Layout from "../layout.tsx"
+
+export default props =>
+  <Layout {...props} title="Polyfills" description="bruh's polyfills: AbortSignal.any, Promise.withResolvers, and WeakRef, each a function that does nothing where the engine has its own." />
+
+# Polyfills
+
+bruh uses a few recent platform functions that older Safari lacks. Each polyfill is a function that does nothing where the engine has its own, so a page calls the ones its browsers need, before anything uses them:
+
+```ts
+import { abortSignalAnyPolyfill } from "bruh/polyfills/abort-signal-any"
+import { promiseWithResolversPolyfill } from "bruh/polyfills/promise-with-resolvers"
+import { weakRefPolyfill } from "bruh/polyfills/weakref"
+
+abortSignalAnyPolyfill()       // Safari before 17.4
+promiseWithResolversPolyfill() // Safari before 17.4
+weakRefPolyfill()              // Safari before 14.1
+```
+
+`AbortSignal.any` is what [bruh/time](/time/) and [bruh/rpc](/rpc/) combine signals with, `Promise.withResolvers` is used by `bruh/utils`, and `WeakRef` by JSX in the browser, for bindings made outside of any scope. That polyfill holds strongly, so those bindings live as long as the page instead of their node, which is the best an engine without one can do.
+
+A page that loads a polyfill as its own script can name it in its head with a `data-for` of the global it fills in, so [bruh/sw](/sw/) keeps it only where the engine lacks that global.

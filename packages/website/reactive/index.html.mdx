@@ -1,0 +1,131 @@
+import Layout from "../layout.tsx"
+
+export default props =>
+  <Layout {...props} title="Reactive values" description="bruh/reactive: values, values derived from them, effects that follow them, and scopes that own what effects make." />
+
+# Reactive values
+
+`bruh/reactive` is the core everything else is made of: values to write, values derived from what they read, effects that run again when what they read changes, and scopes that own whatever an effect makes. It's small and has no dependencies.
+
+## Values
+
+`r(value)` is a value to read and write. Reading `.value` is tracked by whatever is computing at the time, and `.peek()` reads without tracking:
+
+```ts
+import { r } from "bruh/reactive"
+
+const count = r(0)
+count.value++
+count.peek()
+
+// Undefined until it's written
+const user = r<{ name: string }>()
+```
+
+A write that's the same as the value (SameValueZero, as a `Map` compares keys) changes nothing. Pass `isEqual` for anything else:
+
+```ts
+import { r } from "bruh/reactive"
+
+const point = r({ x: 0, y: 0 }, { isEqual: (a, b) => a.x === b.x && a.y === b.y })
+```
+
+## Derived values
+
+`r(() => …)` is a value derived from whatever it reads. It's computed when it's read, cached until something it read changes, and never shows a mix of old and new inputs. What it reads can differ from one run to the next, and only what it read last time counts:
+
+```ts
+import { r } from "bruh/reactive"
+
+const route = r<string>()
+const buses = r<Record<string, string[]>>({})
+const shown = r(() => route.value ? buses.value[route.value] ?? [] : [])
+```
+
+To track only some values, list them first, and the function runs untracked:
+
+```ts
+import { r } from "bruh/reactive"
+
+const query = r("")
+const results = r<string[]>([])
+// Recomputed when `query` changes, but not when `results` does
+const summary = r([query], () => `${results.value.length} for ${query.value}`)
+```
+
+A derived value that throws rethrows to every reader until it computes again, and `errorOf(value)` gives the error without throwing.
+
+## Effects
+
+`watch(f)` runs `f` in a microtask, and again whenever what it read changes, until it's stopped. It can return a cleanup, run before its next run and when it stops:
+
+```ts
+import { r, watch } from "bruh/reactive"
+
+const title = r("bruh")
+const stop = watch(() => {
+  document.title = title.value
+  return () => console.log("before the next title")
+})
+stop()
+```
+
+Like `r`, it can track a list instead, and with `skipFirst`, it runs only once one of them changes:
+
+```ts
+import { r, watch } from "bruh/reactive"
+
+const prefs = r({ units: "imperial" })
+watch([prefs], () => localStorage.setItem("prefs", JSON.stringify(prefs.value)), { skipFirst: true })
+```
+
+Effects run in a microtask after the writes that change what they read, each once, in the order they were made. `flush()` runs them now, as a test does before checking, `batch(f)` holds a flush until `f` is done, and `untrack(f)` reads without tracking.
+
+## Scopes
+
+A `Scope` owns what's made while it's current: effects, child scopes, and anything given to `own`. Disposing it stops all of it, newest first, and aborts its `signal`:
+
+```ts
+import { r, watch, own, runIn, Scope } from "bruh/reactive"
+
+const count = r(0)
+const scope = new Scope()
+runIn(scope, () => {
+  watch(() => console.log(count.value))
+  const timer = setInterval(() => count.value++, 1_000)
+  own(() => clearInterval(timer))
+})
+scope.dispose()
+
+{
+  using block = new Scope() // disposed at the end of the block
+}
+```
+
+Each run of a `watch` has a scope of its own, made only if something asks for it, and disposed before the next run. So what a run makes lasts exactly as long as that run, and `getScope()!.signal` aborts a request the next run supersedes:
+
+```ts
+import { r, watch, getScope } from "bruh/reactive"
+
+const stop = r("101")
+watch(() => {
+  const { signal } = getScope()!
+  fetch(`/api/stops/${stop.value}`, { signal }).then(response => response.json(), () => {})
+})
+```
+
+A scope's parent is the current scope when it's made (`new Scope(null)` for none), so a component that makes one in a rendered function is cleaned up when that rendering is replaced.
+
+## Values that might be reactive
+
+`isReactive(x)` tells a reactive value from anything else, and `MaybeReactive<T>` is the type of a prop that can be either, as JSX's attributes and children are:
+
+```ts
+import { r, isReactive, type MaybeReactive } from "bruh/reactive"
+
+const label = (text: MaybeReactive<string>) =>
+  isReactive(text) ? r(() => text.value.toUpperCase()) : text.toUpperCase()
+
+label("stop")
+label(r("stop"))
+```

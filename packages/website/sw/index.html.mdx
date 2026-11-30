@@ -1,0 +1,68 @@
+import Layout from "../layout.tsx"
+
+export default props =>
+  <Layout {...props} title="bruh/sw" description="bruh/sw: an offline-first service worker shell over the cache, where a page's head is its release manifest." />
+
+# bruh/sw
+
+`shell(capabilities, policy)` is an offline-first service worker: every page, its code, and its data are answered from the cache at once, and the network is checked behind them. A newer copy of a page is kept only once everything it names is kept, so a kept page always opens whole offline, and its open windows are told, to swap in new data or reload for new code. Hashed files never change, so they're kept until no generation of any page needs them.
+
+## A page is its manifest
+
+A page's head says what it is: when it was built, the code it can come to run, and the data it loads by name. vite-plugin-bruh's [`manifest`](/vite/#release-manifests) option writes it, and `bruh/sw/manifest` reads it, in the page, the service worker, or a server:
+
+```html
+<meta name="release" content="2026-11-30T08:00:00.000Z">
+<script type="module" src="/assets/index-Cf2a.js"></script>
+<link rel="later" href="/assets/map-9dX1.js">
+<link rel="data" href="/data/stops-41b2.json" data-name="stops">
+```
+
+A data file can ask for more than itself to be kept, by its own top-level `required`, `files`, and `folders`, so the shell knows nothing of any file's contents beyond that.
+
+## The worker
+
+The shell is made of operations over the state they share, and making one listens to nothing: the app's own listeners call them, so which cache, which requests are pages, and when to install and activate are the app's to say. `fetchHandler` is the one composition most apps add. notunh's, shortened:
+
+```ts
+/// <reference lib="webworker" />
+import { shell } from "bruh/sw"
+
+declare const self: ServiceWorkerGlobalScope
+// ---cut---
+const open = () => caches.open("app-v2")
+const sw = shell(
+  { cache: open, fetch, clients: self.clients, origin: location.origin, deadline: 20_000 },
+  { pageOf: path => path, isPage: path => !path.startsWith("/assets/") && !path.startsWith("/data/") }
+)
+
+// The home page is kept whole at install, to show offline in place of any page not visited yet
+self.addEventListener("install", event => event.waitUntil(sw.revalidate("/").then(() => self.skipWaiting())))
+self.addEventListener("activate", event => event.waitUntil(sw.serially(async () => {
+  await self.clients.claim()
+  await sw.prune(await open())
+})))
+
+self.addEventListener("fetch", sw.fetchHandler({
+  classify: request => {
+    const { origin, pathname } = new URL(request.url)
+    return request.method !== "GET" || origin !== location.origin || pathname.startsWith("/api/") ? "live"
+      : request.mode === "navigate" ? "page"
+      : pathname.startsWith("/assets/") || pathname.startsWith("/data/") ? "hashed"
+      : "live"
+  },
+  home: "/"
+}))
+```
+
+A request is a page, a `brand` file of a fixed name (an icon, the web manifest), a `hashed` file that never changes, or `live`, left alone.
+
+## Two contracts
+
+Answering a request is best effort about the cache: a failed put, a full quota, or a cache that won't open never fails a response. Keeping a release is strict: a file that can't be kept, that answers as something other than what its name says (a captive portal's sign-in page in place of a script), or that doesn't arrive by the `deadline` keeps the release from being kept. Neither holds up the other for long.
+
+When the quota is hit, what no generation needs goes first, then whatever `surrender` names, cheapest to refill first. A generation is in use while it's a kept page's current or previous copy, or an open window says it runs it.
+
+## Windows
+
+A window hears two things from the shell, as messages from its service worker: `{ census: true }` with a port, on which it answers the generation it runs, and `{ page: html }`, a newer copy of its page, kept whole, whose head it can compare with its own (`buildOf`, `isSameCode`) to swap in data or reload.
