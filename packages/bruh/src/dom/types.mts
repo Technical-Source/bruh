@@ -105,15 +105,13 @@ type AttributeProp<M extends Mode, AttributeMap, Attribute extends keyof Attribu
     : never
   )
 
-// Distributes over `<input>`'s attributes, where a `type` keyword stays literal to limit the others to the ones that apply to it
-// (other elements' `type`, like `<button>`'s, is any string, so it's like any other attribute).
-// A deferred `type` can't be narrowed, so it goes with the one without a `type`, which allows them all
-type AttributeMapToProps<M extends Mode, AttributeMap> = AttributeMap extends unknown ? {
+// Distributes over `<input>`'s attributes, where a `type` keyword stays literal to limit the others to the ones that apply to it.
+// A deferred `type` can't be narrowed, so it goes with the one without a `type`, which allows them all.
+// Other elements' `type`, like `<button>`'s, is like any other attribute
+type AttributeMapToProps<M extends Mode, Name extends string, AttributeMap> = AttributeMap extends unknown ? {
   [Attribute in keyof AttributeMap]?:
-    Attribute extends "type"
-      ? string extends AttributeMap[Attribute]
-        ? AttributeProp<M, AttributeMap, Attribute>
-      : [AttributeMap[Attribute]] extends [undefined]
+    [Name, Attribute] extends ["input", "type"]
+      ? [AttributeMap[Attribute]] extends [undefined]
         ? Deferred<M, string | false | null | undefined>
         : AttributeMap[Attribute]
       : AttributeProp<M, AttributeMap, Attribute>
@@ -141,7 +139,7 @@ export type BruhProps<
     children?: Child
   }
   & ListenerProps<M, ElementToEventMap<Name, NS>, Target>
-  & AttributeMapToProps<M, ElementToAttributes<Name, NS>>
+  & AttributeMapToProps<M, Name, ElementToAttributes<Name, NS>>
 
 // Any element of a name, like `HTMLAnchorElement | SVGAElement` for `a`.
 // TypeScript can't tell which one it is by `bruh.namespace`, so its listeners and ref take any of them

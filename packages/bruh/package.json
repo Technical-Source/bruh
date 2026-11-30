@@ -156,19 +156,17 @@
     "html-info": "^0.1.0"
   },
   "optionalDependencies": {
-    "cac": "^6.7.14",
-    "sharp": "^0.34.5"
+    "cac": "^7.1.0",
+    "sharp": "^0.35.5"
   },
   "devDependencies": {
-    "@types/node": "^25.0.3",
-    "@typescript/analyze-trace": "^0.10.1",
-    "@vitest/browser": "^4.0.16",
-    "playwright": "^1.57.0",
-    "rollup-plugin-node-externals": "^8.1.2",
-    "typescript": "^5.9.3",
-    "vite": "^7.3.0",
-    "vite-plugin-dts": "^4.5.4",
-    "vite-tsconfig-paths": "^6.0.3",
-    "vitest": "^4.0.16"
+    "@types/node": "^26.6.6",
+    "@typescript/analyze-trace": "^0.11.1",
+    "@vitest/browser": "^5.1.0",
+    "playwright": "^1.65.0",
+    "rollup-plugin-node-externals": "^9.0.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.6",
+    "vitest": "^5.1.0"
   }
 }

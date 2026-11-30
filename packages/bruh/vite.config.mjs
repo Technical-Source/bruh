@@ -1,9 +1,10 @@
 import { defineConfig } from "vite"
 import nodeExternals from "rollup-plugin-node-externals"
-import dts from "vite-plugin-dts"
-import tsconfigPaths from "vite-tsconfig-paths"
 import { playwright } from "@vitest/browser-playwright"
 import { existsSync, readFileSync } from "node:fs"
+import { execFileSync } from "node:child_process"
+import { createRequire } from "node:module"
+import { fileURLToPath, pathToFileURL } from "node:url"
 import exportToSource from "./exportToSource.mjs"
 
 const { exports } = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"))
@@ -11,6 +12,18 @@ const targetsOf = target =>
   typeof target === "string"
     ? [target]
     : Object.values(target).flatMap(targetsOf)
+
+// Writes dist/types with tsc itself (tsconfig.build.json), as TypeScript 7 has no JS API for a plugin to drive
+const emitDeclarations = {
+  name: "emit-declarations",
+  closeBundle() {
+    const tsc = new URL("./bin/tsc", pathToFileURL(createRequire(import.meta.url).resolve("typescript/package.json")))
+    execFileSync(process.execPath, [fileURLToPath(tsc), "-p", "tsconfig.build.json", "--emitDeclarationOnly"], {
+      cwd: fileURLToPath(new URL(".", import.meta.url)),
+      stdio: "inherit"
+    })
+  }
+}
 
 // Fails the build if any export (including its types) doesn't exist
 const checkExports = {
@@ -23,11 +36,18 @@ const checkExports = {
 }
 
 export default defineConfig({
+  resolve: {
+    tsconfigPaths: true
+  },
   build: {
     lib: {
       formats: ["es"],
       entry: exportToSource,
       fileName: (format, name) => `${name}.mjs`
+    },
+    // The docs are in the types. Rolldown would keep them in the code too, which esbuild never did
+    rolldownOptions: {
+      output: { comments: { jsdoc: false } }
     },
     sourcemap: true,
     minify: false,
@@ -36,15 +56,7 @@ export default defineConfig({
   },
   plugins: [
     nodeExternals(),
-    tsconfigPaths(),
-    dts({
-      outDir: "./dist/types/",
-      exclude: [
-        "./src/**/*.test.*",
-        "./src/**/*.test-d.*",
-        "./src/**/*.bench.*"
-      ]
-    }),
+    emitDeclarations,
     checkExports
   ],
   test: {
@@ -106,15 +118,19 @@ export default defineConfig({
         test: {
           name: "typecheck",
           include: [
-            "./src/**/*.test-d.mts"
+            "./src/**/*.test-d.{mts,tsx}"
           ],
           typecheck: {
             enabled: true,
             only: true,
             ignoreSourceErrors: true,
             include: [
-              "./src/**/*.test-d.mts"
+              "./src/**/*.test-d.{mts,tsx}"
             ]
+          },
+          // vitest 5 gives every project a bench run, and the benchmarks run under node
+          benchmark: {
+            include: []
           }
         }
       }

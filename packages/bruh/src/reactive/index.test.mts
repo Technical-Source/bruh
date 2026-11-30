@@ -1,4 +1,4 @@
-import { expect, vi, afterEach } from "vitest"
+import { expect, vi, afterEach, test as vitestTest } from "vitest"
 import { test, fc } from "@fast-check/vitest"
 import { r, watch, flush, batch, untrack, errorOf, isReactive, Scope, runIn, getScope, type Read } from "./index.mts"
 
@@ -719,7 +719,8 @@ test("effects start in a microtask and disposal cancels a queued first run", asy
   expect(runs).toBe(2)
 })
 
-test.skipIf(!globalThis.gc)("sources don't retain abandoned or formerly observed derivations", async () => {
+// vitest's own, as @fast-check/vitest 0.5 calls vitest 5's skipIf without the this it needs
+vitestTest.skipIf(!globalThis.gc)("sources don't retain abandoned or formerly observed derivations", async () => {
   const source = r(0)
   const refs: WeakRef<object>[] = []
   ;(() => {

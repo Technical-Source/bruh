@@ -141,9 +141,11 @@ describe("Browser DOM Types", () => {
 
     assertType<Input>({ type: "checkbox", checked: true, name: "agree" })
     assertType<Input>({ type: textOrEmail, maxlength: 10 })
-    // Without a type, or with any type, every attribute is allowed
+    // Without a type, every attribute is allowed, and with any type, those for every type
     assertType<Input>({ checked: true, maxlength: 10 })
-    assertType<Input>({ type: inputType, checked: true, maxlength: 10 })
+    assertType<Input>({ type: inputType, name: "agree" })
+    // @ts-expect-error `maxlength` doesn't apply to every type
+    assertType<Input>({ type: inputType, maxlength: 10 })
     // A reactive type can't be narrowed, so it allows every attribute too
     assertType<Input>({ type: r<string>("text"), checked: true, maxlength: 10 })
     assertType<Input>({ type: r(() => textOrEmail), maxlength: 10 })

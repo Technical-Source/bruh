@@ -141,6 +141,9 @@ export const bruhBuild = ({
   root?: string
 }): Plugin => {
   let viteDevServer: ViteDevServer
+  let config: ResolvedConfig
+  // The root as the config gives it, which Vite may resolve to its real path
+  let givenRoot: string
 
   const idToHtmlRenderFile = new Map<string, string>()
 
@@ -148,6 +151,10 @@ export const bruhBuild = ({
     name: "bruh:build",
     apply: "build",
     enforce: "pre",
+
+    configResolved(resolvedConfig) {
+      config = resolvedConfig
+    },
 
     async buildStart() {
       viteDevServer = await createServer()
@@ -157,7 +164,8 @@ export const bruhBuild = ({
       if (!htmlRenderFileExtention.test(source))
         return
 
-      const id = source.replace(htmlRenderFileExtention, ".html")
+      // Under the root as Vite resolved it, which names each page by where it is in the site
+      const id = path.join(config.root, path.relative(givenRoot, source)).replace(htmlRenderFileExtention, ".html")
       idToHtmlRenderFile.set(id, source)
       return id
     },
@@ -180,7 +188,8 @@ export const bruhBuild = ({
 
     // Add all page render files to the build inputs
     async config(config) {
-      const resolvedRoot = root || path.resolve(config.root || "")
+      givenRoot = path.resolve(config.root || "")
+      const resolvedRoot = root || givenRoot
       const htmlRenderFiles = await getHtmlRenderFiles(resolvedRoot, htmlRenderFileExtention)
 
       const input = Object.fromEntries(
@@ -193,7 +202,7 @@ export const bruhBuild = ({
 
       return {
         build: {
-          rollupOptions: {
+          rolldownOptions: {
             input
           }
         }
@@ -208,8 +217,8 @@ export const bruhJSX = (): Plugin => {
 
     config() {
       return {
-        esbuild: {
-          jsx: "automatic"
+        oxc: {
+          jsx: { runtime: "automatic" }
         }
       }
     }
