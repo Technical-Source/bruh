@@ -8,7 +8,17 @@ export default {
   "server/jsx-runtime": src("./src/dom/server/jsx-runtime.mts"),
 
   "reactive": src("./src/reactive/index.mts"),
-  "reactive/sync/transport/websocket/browser": src("./src/reactive/sync/transport/websocket/browser.mts"),
+
+  "time": src("./src/time/index.mts"),
+  "kept": src("./src/kept/index.mts"),
+  "replica": src("./src/replica/index.mts"),
+  "merge": src("./src/merge/index.mts"),
+  "propose": src("./src/propose/index.mts"),
+  "socket": src("./src/socket/index.mts"),
+  "json": src("./src/json/index.mts"),
+  "rpc": src("./src/rpc/index.mts"),
+  "sw": src("./src/sw/index.mts"),
+  "sw/manifest": src("./src/sw/manifest.mts"),
 
   "utils": src("./src/utils/index.mts"),
   "utils/browser": src("./src/utils/browser.mts"),
@@ -31,8 +41,11 @@ export default {
   "components/intl/list": src("./src/components/intl/list.tsx"),
   "components/intl/language-picker": src("./src/components/intl/language-picker.tsx"),
   "components/intl/date-time": src("./src/components/intl/date-time.tsx"),
+  "components/intl/relative-time": src("./src/components/intl/relative-time.tsx"),
 
   "components/aside-toc": src("./src/components/aside-toc/index.tsx"),
 
-  "polyfills/weakref": src("./src/polyfills/weakref.mts")
+  "polyfills/weakref": src("./src/polyfills/weakref.mts"),
+  "polyfills/abort-signal-any": src("./src/polyfills/abort-signal-any.mts"),
+  "polyfills/promise-with-resolvers": src("./src/polyfills/promise-with-resolvers.mts")
 }

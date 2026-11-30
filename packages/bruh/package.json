@@ -16,7 +16,7 @@
     "name": "Daniel Ethridge",
     "url": "https://git.io/de"
   },
-  "homepage": "https://technicalsource.dev/bruh",
+  "homepage": "https://bruhjs.com",
   "bugs": "https://github.com/Technical-Source/bruh/issues",
   "repository": {
     "type": "git",
@@ -58,9 +58,45 @@
       "types": "./dist/types/reactive/index.d.mts",
       "default": "./dist/reactive.mjs"
     },
-    "./reactive/sync/transport/websocket/browser": {
-      "types": "./dist/types/reactive/sync/transport/websocket/browser.d.mts",
-      "default": "./dist/reactive/sync/transport/websocket/browser.mjs"
+    "./time": {
+      "types": "./dist/types/time/index.d.mts",
+      "default": "./dist/time.mjs"
+    },
+    "./kept": {
+      "types": "./dist/types/kept/index.d.mts",
+      "default": "./dist/kept.mjs"
+    },
+    "./replica": {
+      "types": "./dist/types/replica/index.d.mts",
+      "default": "./dist/replica.mjs"
+    },
+    "./merge": {
+      "types": "./dist/types/merge/index.d.mts",
+      "default": "./dist/merge.mjs"
+    },
+    "./propose": {
+      "types": "./dist/types/propose/index.d.mts",
+      "default": "./dist/propose.mjs"
+    },
+    "./socket": {
+      "types": "./dist/types/socket/index.d.mts",
+      "default": "./dist/socket.mjs"
+    },
+    "./json": {
+      "types": "./dist/types/json/index.d.mts",
+      "default": "./dist/json.mjs"
+    },
+    "./rpc": {
+      "types": "./dist/types/rpc/index.d.mts",
+      "default": "./dist/rpc.mjs"
+    },
+    "./sw": {
+      "types": "./dist/types/sw/index.d.mts",
+      "default": "./dist/sw.mjs"
+    },
+    "./sw/manifest": {
+      "types": "./dist/types/sw/manifest.d.mts",
+      "default": "./dist/sw/manifest.mjs"
     },
     "./utils": {
       "types": "./dist/types/utils/index.d.mts",
@@ -130,6 +166,10 @@
       "types": "./dist/types/components/intl/date-time.d.ts",
       "default": "./dist/components/intl/date-time.mjs"
     },
+    "./components/intl/relative-time": {
+      "types": "./dist/types/components/intl/relative-time.d.ts",
+      "default": "./dist/components/intl/relative-time.mjs"
+    },
     "./components/aside-toc": {
       "types": "./dist/types/components/aside-toc/index.d.ts",
       "default": "./dist/components/aside-toc.mjs"
@@ -137,6 +177,14 @@
     "./polyfills/weakref": {
       "types": "./dist/types/polyfills/weakref.d.mts",
       "default": "./dist/polyfills/weakref.mjs"
+    },
+    "./polyfills/abort-signal-any": {
+      "types": "./dist/types/polyfills/abort-signal-any.d.mts",
+      "default": "./dist/polyfills/abort-signal-any.mjs"
+    },
+    "./polyfills/promise-with-resolvers": {
+      "types": "./dist/types/polyfills/promise-with-resolvers.d.mts",
+      "default": "./dist/polyfills/promise-with-resolvers.mjs"
     }
   },
   "files": [
@@ -160,6 +208,7 @@
     "sharp": "^0.35.5"
   },
   "devDependencies": {
+    "@automerge/automerge": "^3.5.0",
     "@types/node": "^26.6.6",
     "@typescript/analyze-trace": "^0.11.1",
     "@vitest/browser": "^5.1.0",

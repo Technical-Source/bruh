@@ -694,6 +694,54 @@ test("scopes dispose in reverse order, detach early stops, and restore context a
   expect(seen).toEqual([1, 2, 3])
 })
 
+test.prop([fc.array(fc.constantFrom("write" as const, "ask" as const), { maxLength: 30 }), fc.boolean()])(
+  "a scope's signal aborts exactly when the scope is disposed, with its children's, whenever it's first asked for; a watch run's is aborted as the run is superseded or stopped, and never while the run is current",
+  (steps, askChild) => {
+    const parent = new Scope(null)
+    const child = new Scope(parent)
+    const early = askChild ? child.signal : undefined
+    expect(parent.signal.aborted).toBe(false)
+    expect(parent.signal).toBe(parent.signal)
+
+    const source = r(0)
+    const signals: AbortSignal[] = []
+    runIn(parent, () => watch(() => {
+      source.value
+      signals.push(getScope()!.signal)
+    }))
+    flush()
+    for (const step of steps) {
+      if (step === "write")
+        source.value++
+      flush()
+      // Every run but the latest is over, and its signal says so
+      expect(signals.map(signal => signal.aborted)).toEqual(signals.map((_, i) => i < signals.length - 1))
+    }
+    expect(signals).toHaveLength(1 + steps.filter(step => step === "write").length)
+
+    let heard = 0
+    parent.signal.addEventListener("abort", () => heard++)
+    parent.dispose()
+    parent.dispose()
+    expect(heard).toBe(1)
+    expect(parent.signal.aborted).toBe(true)
+    expect(signals.every(signal => signal.aborted)).toBe(true)
+    // A signal first asked for after disposal is aborted already
+    expect(child.signal.aborted).toBe(true)
+    expect(early?.aborted ?? true).toBe(true)
+  }
+)
+
+vitestTest("a scope is disposed at the end of the block that's using it", () => {
+  let signal: AbortSignal
+  {
+    using scope = new Scope(null)
+    signal = scope.signal
+    expect(signal.aborted).toBe(false)
+  }
+  expect(signal.aborted).toBe(true)
+})
+
 test("effects start in a microtask and disposal cancels a queued first run", async () => {
   const source = r(0)
   let runs = 0

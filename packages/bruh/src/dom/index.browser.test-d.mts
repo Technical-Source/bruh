@@ -28,6 +28,10 @@ describe("Browser DOM Types", () => {
   test("BruhProps accepts style object", () => {
     assertType<BruhProps<"div">>({ style: { color: "red" } })
     assertType<BruhProps<"div">>({ style: { "font-size": "16px" } })
+    // Custom properties too, with no augmenting of csstype
+    assertType<BruhProps<"div">>({ style: { "--opacity": 0.5, "--accent": "red" } })
+    // @ts-expect-error a property CSS doesn't have isn't one
+    assertType<BruhProps<"div">>({ style: { "not-a-property": "red" } })
   })
 
   test("BruhProps accepts class object", () => {

@@ -69,6 +69,15 @@ describe("Server DOM", () => {
     expect(<style bruh={{ namespace: "http://www.w3.org/2000/svg" }}>{"a&b"}</style> + "").toBe("<style>a&amp;b</style>")
   })
 
+  test("A script's text can't end its element or start a comment, and what it holds still parses as JSON", () => {
+    const data = { html: "</script><script>alert(1)</SCRIPT><!-- <b>" }
+    const rendered = <script type="application/json">{JSON.stringify(data)}</script> + ""
+    const text = rendered.slice(rendered.indexOf(">") + 1, rendered.lastIndexOf("</script>"))
+    expect(text).not.toMatch(/<\/?script|<!--/i)
+    expect(text).toContain("<b>")
+    expect(JSON.parse(text)).toEqual(data)
+  })
+
   test("Void element", () => {
     expect(<base /> + "").toBe("<base>")
     expect(<img /> + "").toBe("<img>")

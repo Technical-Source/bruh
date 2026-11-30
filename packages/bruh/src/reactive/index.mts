@@ -513,6 +513,7 @@ export class Scope {
   #owned?: Set<Stop>
   #release?: Stop
   #isDisposed = false
+  #controller?: AbortController
 
   /**
    * @param parent the scope this one is disposed with: the current one by default, and none for `null`
@@ -524,6 +525,19 @@ export class Scope {
 
   get isDisposed() {
     return this.#isDisposed
+  }
+
+  /**
+   * Aborted once this scope is disposed, for whatever takes a signal (a fetch, a listener, a lock). In a `watch`
+   * run, `getScope()!.signal` is aborted when the run is superseded or stopped
+   */
+  get signal(): AbortSignal {
+    if (!this.#controller) {
+      this.#controller = new AbortController()
+      if (this.#isDisposed)
+        this.#controller.abort()
+    }
+    return this.#controller.signal
   }
 
   /**
@@ -552,6 +566,7 @@ export class Scope {
       return
     this.#isDisposed = true
     this.#release?.()
+    this.#controller?.abort()
     // Each stop forgets itself as it runs
     for (const stop of [...this.#owned ?? []].reverse())
       try {
@@ -560,6 +575,11 @@ export class Scope {
       catch (error) {
         report(error)
       }
+  }
+
+  /** `using scope = new Scope()` disposes it at the end of the block */
+  [Symbol.dispose]() {
+    this.dispose()
   }
 }
 

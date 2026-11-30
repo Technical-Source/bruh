@@ -11,8 +11,7 @@ import type {
   MathMLTag,
 
   Namespace,
-  SVGNamespace,
-  MathMLNamespace
+  NamespaceForTag
 } from "html-info"
 
 //#region Types
@@ -59,10 +58,6 @@ export type BruhProps<
   NS     extends string  = HTMLNamespace,
   Target extends Element = ElementType<Name, NS>
 > = Shared.BruhProps<"browser", BruhChild, Name, NS, Target>
-
-export type   HTMLTagToBruhProps = { [Name in   HTMLTag]: BruhProps<Name,   HTMLNamespace> }
-export type    SVGTagToBruhProps = { [Name in    SVGTag]: BruhProps<Name,    SVGNamespace> }
-export type MathMLTagToBruhProps = { [Name in MathMLTag]: BruhProps<Name, MathMLNamespace> }
 
 export type TagToBruhProps = Shared.TagToBruhProps<"browser", BruhChild>
 
@@ -488,47 +483,11 @@ declare global {
 
 export const jsx: {
   /**
-   * Create an HTML element
-   */
-  <
-    Name extends HTMLTag
-  >(
-    name: Name,
-    props: HTMLTagToBruhProps[Name],
-    key?: string
-  ):
-    HTMLElementTagNameMap[Name]
-
-  /**
-   * Create an SVG element
-   */
-  <
-    Name extends SVGTag
-  >(
-    name: Name,
-    props: SVGTagToBruhProps[Name],
-    key?: string
-  ):
-    SVGElementTagNameMap[Name]
-
-  /**
-   * Create a MathML element
-   */
-  <
-    Name extends MathMLTag
-  >(
-    name: Name,
-    props: MathMLTagToBruhProps[Name],
-    key?: string
-  ):
-    MathMLElementTagNameMap[Name]
-
-  /**
-   * Create an element
+   * Create an element, in its name's namespace unless `bruh.namespace` says otherwise, like SVG's `a`
    */
   <
     Name extends string,
-    NS   extends Namespace = HTMLNamespace
+    NS   extends Namespace = NamespaceForTag<Name>
   >(
     name: Name,
     props: BruhProps<Name, NS>,
@@ -571,10 +530,12 @@ export const jsx: {
   }
 
   const name = nameOrComponent
-  const props = props_ as BruhProps<Name, NS>
+  // Any element, as narrowing a generic `ElementType<Name, NS>` (like `isElementWithStyle()` does) compares it with
+  // every element type, which was most of bruh's typechecking
+  const props = props_ as BruhProps<Name, NS, Element>
 
   // Extract explicit options from the bruh prop
-  let options: BruhOptions<ElementType<Name, NS>, NS> = {}
+  let options: BruhOptions<Element, NS> = {}
   if (typeof props.bruh === "object" && !isReactive(props.bruh)) {
     options = props.bruh
     delete props.bruh
@@ -584,8 +545,8 @@ export const jsx: {
 
   const element =
     namespace === HTMLNamespace
-      ? document.createElement  (           name) as ElementType<Name, NS>
-      : document.createElementNS(namespace, name) as ElementType<Name, NS>
+      ? document.createElement  (           name)
+      : document.createElementNS(namespace, name)
 
   if ("children" in props) {
     element.append(...bruhChildrenToNodes(props.children as BruhChild))
@@ -628,7 +589,7 @@ export const jsx: {
   }
 
   // The rest of the props are attributes
-  applyAttributes(element, props as AttributesToApply<Name, NS>)
+  applyAttributes(element as ElementType<Name, NS>, props as AttributesToApply<Name, NS>)
 
   // The element is complete, though not yet in the document
   options.ref?.(element)

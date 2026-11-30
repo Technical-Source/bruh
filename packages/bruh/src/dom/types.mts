@@ -72,6 +72,9 @@ export type MaybeDeferred<M extends Mode, T> = T | Deferred<M, T>
 
 export type StylesToApply<M extends Mode> = {
   [Property in keyof Styles]: MaybeDeferred<M, Styles[Property] | LikelyAsAbsent>
+} & {
+  // Custom properties, which no list of properties has
+  [property: `--${string}`]: MaybeDeferred<M, string | number | LikelyAsAbsent>
 }
 
 export type ClassesToApply<M extends Mode> = {

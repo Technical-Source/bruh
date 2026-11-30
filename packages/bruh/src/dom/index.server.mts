@@ -9,8 +9,7 @@ import type {
   MathMLTag,
 
   Namespace,
-  SVGNamespace,
-  MathMLNamespace
+  NamespaceForTag
 } from "html-info"
 import { makePromiseQueue } from "../utils/index.mts"
 
@@ -45,10 +44,6 @@ export type BruhProps<
   NS     extends string  = HTMLNamespace,
   Target extends Element = ElementType<Name, NS>
 > = Shared.BruhProps<"server", BruhChild, Name, NS, Target>
-
-export type   HTMLTagToBruhProps = { [Name in   HTMLTag]: BruhProps<Name,   HTMLNamespace> }
-export type    SVGTagToBruhProps = { [Name in    SVGTag]: BruhProps<Name,    SVGNamespace> }
-export type MathMLTagToBruhProps = { [Name in MathMLTag]: BruhProps<Name, MathMLNamespace> }
 
 export type TagToBruhProps = Shared.TagToBruhProps<"server", BruhChild>
 
@@ -106,11 +101,10 @@ const escapeForElement = (x: LikelyAsString) =>
 
 // https://html.spec.whatwg.org/multipage/syntax.html#raw-text-elements (script and style)
 // https://html.spec.whatwg.org/multipage/scripting.html#restrictions-for-contents-of-script-elements
+// As \u003C, which is the same character inside a string of JavaScript and of JSON alike (\x3C isn't JSON),
+// so a script of data, like JSON-LD, still parses
 const escapeForScript = (x: LikelyAsString) =>
-  (x + "")
-    .replace(/<!--/g, "\\x3C!--")
-    .replace(/<script/g, "\\x3Cscript")
-    .replace(/<\/script/g, "\\x3C/script")
+  (x + "").replace(/<(?=!--|\/?script)/gi, "\\u003C")
 
 const escapeForStyle = (x: LikelyAsString) =>
   (x + "")
@@ -473,47 +467,11 @@ export const t = (textContent: MaybePromise<LikelyAsString>) =>
 
 export const jsx: {
   /**
-   * Create an HTML element
-   */
-  <
-    Name extends HTMLTag
-  >(
-    name: Name,
-    props: HTMLTagToBruhProps[Name],
-    key?: string
-  ):
-    MetaElement<Name, HTMLNamespace>
-
-  /**
-   * Create an SVG element
-   */
-  <
-    Name extends SVGTag
-  >(
-    name: Name,
-    props: SVGTagToBruhProps[Name],
-    key?: string
-  ):
-    MetaElement<Name, SVGNamespace>
-
-  /**
-   * Create a MathML element
-   */
-    <
-    Name extends MathMLTag
-  >(
-    name: Name,
-    props: MathMLTagToBruhProps[Name],
-    key?: string
-  ):
-    MetaElement<Name, MathMLNamespace>
-
-  /**
-   * Create an element
+   * Create an element, in its name's namespace unless `bruh.namespace` says otherwise, like SVG's `a`
    */
   <
     Name extends string,
-    NS   extends Namespace = HTMLNamespace
+    NS   extends Namespace = NamespaceForTag<Name>
   >(
     name: Name,
     props: BruhProps<Name, NS>,
