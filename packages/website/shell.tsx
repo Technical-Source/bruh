@@ -29,6 +29,7 @@ export default ({ title, description, children }: { title: string, description: 
         <header>
           <nav>
             <a href="/" class="brand">bruh</a>
+            {title !== "Not found" && <a class="pages-link" href="#pages">Pages</a>}
             <a href="/reactive/">Reactive</a>
             <a href="/dom/browser">JSX</a>
             <a href="/replica/">Replica</a>

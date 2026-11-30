@@ -21,6 +21,7 @@ const question = r("How do I get to the MUB?")
 
 const reply = resource(question, async function* (question, signal) {
   const response = await fetch(`/ask?q=${encodeURIComponent(question)}`, { signal })
+  if (!response.ok) throw new Error(`Request failed (${response.status})`)
   yield* parsed<Reply>(response.body!, { signal })
 })
 
@@ -55,13 +56,15 @@ declare const model: AsyncIterable<string>
 const json = stringified()
 const text = json.object().array("steps").object().string("text")
 
-const writing = (async () => {
+async function writeReply() {
   for await (const delta of model) {
     text.write(delta)
     await json.ready
   }
-  json.close() // or json.abort(error), which fails it for the reader
-})()
+  json.close()
+}
+
+void writeReply().catch(reason => json.abort(reason))
 
 const response = new Response(json.stream, { headers: { "content-type": "application/json" } })
 ```

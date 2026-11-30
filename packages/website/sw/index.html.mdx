@@ -18,7 +18,7 @@ A page's head says what it is: when it was built, the code it can come to run, a
 <link rel="data" href="/data/stops-41b2.json" data-name="stops">
 ```
 
-A data file can ask for more than itself to be kept, by its own top-level `required`, `files`, and `folders`, so the shell knows nothing of any file's contents beyond that.
+A data file's `required` paths must be fetched before the release is ready. Its `files` and `folders` protect matching entries from pruning if they are already cached. Listing a folder does not download it.
 
 ## The worker
 

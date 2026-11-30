@@ -87,4 +87,4 @@ if ("refused" in answer)
   console.log(answer.refused)
 ```
 
-A function nothing imports isn't served, so a new file is never public by its name alone. Imports are followed as Vite resolves them, through `resolve.alias` and package.json `imports` too, and MDX pages' imports count. `rpc: { base: "/api" }` changes the base from `/rpc`, `include` what counts as a server module, and `rpc: false` turns it off. [Serving them](/rpc/#with-the-plugin) is a line.
+Discovery scans the source tree, including barrels that no page uses. Named value imports and re-exports register those names. A namespace import, star re-export, or literal dynamic import registers all named value exports of that server module. Type-only imports register nothing. Each procedure checks who can call it. Imports are followed as Vite resolves them, through `resolve.alias` and package.json `imports` too, and MDX pages' imports count. `rpc: { base: "/api" }` changes the base from `/rpc`, `include` what counts as a server module, and `rpc: false` turns it off. [Serving them](/rpc/#with-the-plugin) is a line.

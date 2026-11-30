@@ -16,24 +16,22 @@ import type { Policy } from "bruh/replica"
 type Count = { count: number }
 type Synced = { doc: Automerge.Doc<Count>, sync: Automerge.SyncState }
 
-/** Whether the peer has everything here: there's nothing more to send it */
-const peerHas = ({ doc, sync }: Synced) =>
-  Automerge.generateSyncMessage(doc, sync)[1] === null
-
 const automerge: Policy<Synced, Count, Uint8Array, Uint8Array> = {
   view:      ({ doc }) => doc,
-  isPending: synced => !peerHas(synced),
+  isPending: ({ doc, sync }) => !Automerge.hasOurChanges(doc, sync) || Automerge.generateSyncMessage(doc, sync)[1] !== null,
   toSend:    ({ doc, sync }) => Automerge.generateSyncMessage(doc, sync)[1] ?? undefined,
   sent:      ({ doc, sync }) => ({ doc, sync: Automerge.generateSyncMessage(doc, sync)[0] }),
   taken:     ({ doc, sync }, message) => {
     const [next, after] = Automerge.receiveSyncMessage(doc, sync, message)
     return { doc: next, sync: after }
   },
-  outcome:   () => now => peerHas(now) ? { kind: "accepted" } : undefined
+  outcome:   () => ({ doc, sync }) => Automerge.hasOurChanges(doc, sync) ? { kind: "accepted" } : undefined
 }
 ```
 
-`Automerge.change` is the edit, and a socket carries the messages both ways, so `send` gives no answer and each message heard is taken in:
+An empty send queue can mean a message is in flight. `hasOurChanges` checks what the peer has acknowledged. This policy waits until the peer confirms the current document, so an edit can wait for later edits too.
+
+Use one sync state per peer session. This example assumes an open, reliable, ordered binary channel with a single peer. On a new connection, keep the document and start a fresh sync state. A failed send after `sent` advanced that state also needs a fresh handshake.
 
 ```ts
 import * as Automerge from "@automerge/automerge"
@@ -43,27 +41,19 @@ type Synced = { doc: Automerge.Doc<Count>, sync: Automerge.SyncState }
 declare const automerge: Policy<Synced, Count, Uint8Array, Uint8Array>
 // ---cut---
 import { replica } from "bruh/replica"
-import { connected } from "bruh/socket"
-import { watch } from "bruh/reactive"
 
-const socket = connected("/count/sync")
-const count = replica(automerge, {
-  initial: { doc: Automerge.from<Count>({ count: 0 }), sync: Automerge.initSyncState() },
-  send:    message => void socket.peek()?.send(new Uint8Array(message))
-})
-
-watch(() => {
-  const open = socket.value
-  if (!open)
-    return
+function countOn(open: WebSocket, doc: Automerge.Doc<Count>) {
+  const count = replica(automerge, {
+    initial: { doc, sync: Automerge.initSyncState() },
+    send: message => open.send(new Uint8Array(message))
+  })
   open.binaryType = "arraybuffer"
   open.addEventListener("message", ({ data }) => void count.take(new Uint8Array(data)))
   void count.sync()
-})
-
-await count.edit(({ doc, sync }) => ({ doc: Automerge.change(doc, d => { d.count += 1 }), sync }))
+  return count
+}
 ```
 
-The replica's laws are tested with Automerge as its policy: two peers editing at once, with no one deciding, each edit accepted once the other has it, and both ending the same. A plain number's concurrent writes each keep one winner, the same on both; Automerge's own counter type would add them up.
+Edit with `count.edit(({ doc, sync }) => ({ doc: Automerge.change(doc, d => { d.count += 1 }), sync }))`. For concurrent increments that add together, use Automerge's counter type. Concurrent writes of a plain number resolve to one value on both peers.
 
 Automerge's WebAssembly needs a bundler plugin to load in a browser, like [vite-plugin-wasm](https://www.npmjs.com/package/vite-plugin-wasm).

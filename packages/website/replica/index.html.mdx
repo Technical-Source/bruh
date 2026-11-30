@@ -25,7 +25,11 @@ const room = replica(proposing((room: Room, { name }: Rename, by: string) =>
   room.peers[by] ? { state: { peers: { ...room.peers, [by]: name } } } : { refused: "Join first" }
 ), {
   initial: { state: { peers: {} }, v: 0, n: 0, pending: {}, refused: {} } as Queue<Room, Rename>,
-  send:    async (sent, signal) => (await fetch("/room", { method: "POST", body: JSON.stringify(sent), signal })).json()
+  send:    async (sent, signal) => {
+    const response = await fetch("/room", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(sent), signal })
+    if (!response.ok) throw new Error(`Room sync failed (${response.status})`)
+    return response.json()
+  }
 })
 
 room.value.value   // the room, with what's pending here over it
@@ -56,13 +60,13 @@ switch (outcome.kind) {
 }
 ```
 
-A refusal is an outcome, not an error. An edit is `replaced` only when newer edits here took the place of everything it did (each key it wrote, or each command it proposed) before it was answered; otherwise its outcome is what became of the rest. So `replaced` always means nothing of that edit is left to happen. `unknown` comes only where the authority can forget who a proposer is, as a room does when a socket reconnects as someone new.
+A refusal is an outcome, not an error. An edit is `replaced` only when newer edits here took the place of everything it did (each key it wrote, or each command it proposed) before it was answered; otherwise its outcome is what became of the rest. A newer intent can replace one already sent. The outcome describes the local proposal; the authority may already have applied it before its answer arrived. Of the remaining parts, a refusal takes precedence over an unknown outcome, then acceptance. `unknown` comes only where the authority can forget who a proposer is, as a room does when a socket reconnects as someone new.
 
 Waiting can be stopped with a `signal`, as a tap handler offline might, and the edit stays pending all the same.
 
 ## The exchange
 
-Exchanges go one at a time. Edits made while one is in flight go together in the next, or together after `wait` ms, and it goes again while the authority answers something new. One that fails leaves everything pending, sets `error`, and is sent again on `retry`: by default a backoff from 1 s to a minute that waits while the browser is offline. Nothing rejects, but a strict kept document that can't take an edit.
+Exchanges go one at a time. Edits made while one is in flight go together in the next, or together after `wait` ms, and it goes again while the authority answers something new. One that fails leaves everything pending, sets `error`, and is sent again on `retry`: by default a backoff from 1 s to a minute that waits while the browser is offline. A transport failure leaves the edit pending. Aborting the edit's wait rejects that caller's promise, and a strict store can reject a write it could not save.
 
 | Option | What it does |
 |---|---|
@@ -77,7 +81,7 @@ Exchanges go one at a time. Edits made while one is in flight go together in the
 
 ## Answers heard without asking
 
-Where answers come over a socket, `send` returns nothing, and `take(answer)` takes each one in, whether it answers what was sent or tells everyone of a change. This is a room in ccall, shortened:
+A successful socket send finishes the exchange. The edit stays pending until the policy can settle it from an answer. Where answers come over a socket, `send` returns nothing, and `take(answer)` takes each one in, whether it answers what was sent or tells everyone of a change. This is a room in ccall, shortened:
 
 ```ts
 import { replica } from "bruh/replica"
@@ -99,8 +103,12 @@ watch(() => {
   const open = socket.value
   if (!open)
     return
-  open.addEventListener("message", ({ data }) => void room.take(JSON.parse(data)))
+  const heard = ({ data }: MessageEvent) => {
+    if (data !== "pong") void room.take(JSON.parse(data))
+  }
+  open.addEventListener("message", heard)
   void room.sync()
+  return () => open.removeEventListener("message", heard)
 })
 
 const join = (name: string) =>

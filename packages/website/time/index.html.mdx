@@ -16,9 +16,11 @@ import { r } from "bruh/reactive"
 import { resource } from "bruh/time"
 
 const query = r("")
-const found = resource(query, async (query, signal) =>
-  (await fetch(`/api/search?q=${encodeURIComponent(query)}`, { signal })).json() as Promise<string[]>
-)
+const found = resource(query, async (query, signal): Promise<string[]> => {
+  const response = await fetch(`/api/search?q=${encodeURIComponent(query)}`, { signal })
+  if (!response.ok) throw new Error(`Search failed (${response.status})`)
+  return response.json()
+})
 
 found.last.value    // { value, received } | undefined, kept through later failures
 found.pending.value // whether a result is still coming
@@ -27,7 +29,7 @@ found.error.value   // what the last attempt failed with
 
 It asks nothing until `last`, `pending`, or `error` is first read, or `start()` is called, and stops with the current scope. The last result stays while a newer one is coming and after one fails, so a page shows what it had instead of a spinner. Pass the `signal` on, as it's what stops a superseded evaluation.
 
-An evaluation can be an async generator, whose values arrive as `partial` results, pending until it returns, with what it throws as its `error`. That's how [bruh/json](/json/) streams a reply into a resource.
+An evaluation can be an async generator, whose values arrive as `partial` results, pending until it returns, with what it throws as its `error`. A stream that stays open keeps the evaluation pending. Its timeout covers the whole evaluation. That's how [bruh/json](/json/) streams a reply into a resource.
 
 | Option | What it does |
 |---|---|
@@ -50,8 +52,11 @@ const route = r("3")
 const isVisible = r(document.visibilityState === "visible")
 document.addEventListener("visibilitychange", () => isVisible.value = document.visibilityState === "visible")
 
-const buses = poll(route, async (route, signal): Promise<Bus[]> =>
-  (await fetch(`/api/buses/${route}`, { signal })).json(),
+const buses = poll(route, async (route, signal): Promise<Bus[]> => {
+  const response = await fetch(`/api/buses/${route}`, { signal })
+  if (!response.ok) throw new Error(`Bus update failed (${response.status})`)
+  return response.json()
+},
   { every: 5_000, active: isVisible, retry: backoff([5_000, 15_000, 60_000]) }
 )
 buses.refresh() // ask now, as after a pull to refresh

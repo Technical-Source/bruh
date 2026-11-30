@@ -17,15 +17,15 @@ import { context } from "bruh/rpc"
 type Env = { BIOS: { put(key: string, value: string): Promise<void> } }
 
 export const setBio = async (bio: string) => {
-  const { request, env } = context<{ env: Env }>() // before the first await
+  const { userId, env } = context<{ userId: string, env: Env }>() // before the first await
   if (bio.length > 160)
     return { refused: "Too long" } // a refusal it expects is its value
-  await env.BIOS.put(request.headers.get("cf-connecting-ip") ?? "", bio)
+  await env.BIOS.put(userId, bio)
   return { bio }
 }
 ```
 
-`context()` is the call's request, with whatever the server passed `serve` beside it. It's there until the function's first `await`, as `getScope()` is, so read it first and keep what you need. Calls served at once each see their own, and a function calling another before it awaits shares it. That rule is the same one `getScope()` follows, and once AsyncContext is in JavaScript, `context()` can follow a call through its awaits, with no change to how it's read.
+Here the handler authenticates the caller before passing their `userId` to the function. `context()` is the call's request, with whatever the server passed `serve` beside it. It's there until the function's first `await`, as `getScope()` is, so read it first and keep what you need. Calls served at once each see their own, and a function calling another before it awaits shares it. That rule is the same one `getScope()` follows, and once AsyncContext is in JavaScript, `context()` can follow a call through its awaits, with no change to how it's read.
 
 ## By hand
 
@@ -40,10 +40,22 @@ export const setBio = async (bio: string) => ({ bio })
 import { serve } from "bruh/rpc"
 import * as profile from "./profile.server.mts"
 
-type Env = { ASSETS: { fetch(request: Request): Promise<Response> } }
+type Env = {
+  BIOS: { put(key: string, value: string): Promise<void> }
+  ASSETS: { fetch(request: Request): Promise<Response> }
+}
+declare const authenticatedUser: (request: Request, env: Env) => Promise<string | undefined>
 
-const rpc = serve<{ env: Env }>(profile, { base: "/rpc", fallback: (request, given) => given!.env.ASSETS.fetch(request) })
-export default { fetch: (request: Request, env: Env) => rpc(request, { env }) }
+const rpc = serve<{ userId: string, env: Env }>(profile, { base: "/rpc" })
+export default {
+  async fetch(request: Request, env: Env) {
+    if (!new URL(request.url).pathname.startsWith("/rpc/"))
+      return env.ASSETS.fetch(request)
+    const userId = await authenticatedUser(request, env)
+    if (!userId) return new Response("Sign in", { status: 401 })
+    return rpc(request, { env, userId })
+  }
+}
 ```
 
 The client calls them under the same base, typed by the module itself, so a function's type is what its caller calls:
@@ -90,7 +102,7 @@ import { functions, base } from "virtual:bruh/rpc"
 const rpc = serve(functions, { base })
 ```
 
-So a function nothing imports isn't served, and two modules exporting one name fail the build rather than shadow each other. Imports are found in the source under Vite's root, resolved as Vite resolves them, and not by following what a page can reach: a function imported through a barrel no page uses, or through `import * as`, is served too. Each function checks who's asking itself, and where the surface must be exact, pass `serve` your own object instead. Where the server is typechecked apart from the page, as a Worker is, the page takes the server module's types from declarations.
+So a function nothing imports isn't served, and two registered functions with one name fail the build rather than shadow each other. Imports are found in the source under Vite's root, resolved as Vite resolves them, and not by following what a page can reach: a function imported through a barrel no page uses, or through `import * as`, is served too. Each function checks who's asking itself, and where the surface must be exact, pass `serve` your own object instead. Where the server is typechecked apart from the page, as a Worker is, the page takes the server module's types from declarations.
 
 ## Mounting
 
@@ -133,8 +145,8 @@ listen({ fetch: request => rpc(request), port: 3000 })
 
 ## The wire
 
-A call is `POST <base>/<name>` with a JSON array of its arguments, answered with JSON, or 204 for nothing. A function that returns a `ReadableStream` is answered with it as the body, read back as a stream (as [bruh/json](/json/)'s `parsed` reads one), and one that returns a `Response` is answered with it as it is. A trailing `undefined` argument is left out, and the function gets it as `undefined` all the same.
+A call is `POST <base>/<name>` with a JSON array of its arguments, answered with JSON, or 204 for nothing. A function that returns a `ReadableStream` is answered with it as the body, read back as a stream (as [bruh/json](/json/)'s `parsed` reads one), and a successful returned `Response` passes through to the caller with its headers and body. A 204 resolves to `undefined`, and a non-success status follows the error path below. A trailing `undefined` argument is left out, and the function gets it as `undefined` all the same.
 
-A function that throws a `Response` is answered with it, as to refuse a malformed call. A 4xx other than 408 and 429 reaches the caller as a `Refused`, with the response's text as its message, since the call surely didn't happen. Anything else is another error, since it may have. A refusal a function expects, like a wrong code, is better as its return value, which its caller's types then make it handle.
+A function that throws a `Response` is answered with it, as to refuse a malformed call. A 4xx other than 408 and 429 reaches the caller as a `Refused`, with the response's text as its message, which describes the response status. Anything else is another error, since it may have. A refusal a function expects, like a wrong code, is better as its return value, which its caller's types then make it handle.
 
 `serve` answers only POSTs of JSON, so another site's form can't call a function, and refuses another site's request (by `Sec-Fetch-Site`) unless it's given `crossSite: true`.

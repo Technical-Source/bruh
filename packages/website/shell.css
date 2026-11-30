@@ -110,7 +110,7 @@ pre {
   overflow-x: auto;
   padding: 0.9em 1em;
   border-radius: 0.6em;
-  color: var(--paper);
+  color: #f5f5f7;
   background: var(--code);
   line-height: 1.5;
   tab-size: 2;
@@ -129,7 +129,7 @@ code- {
     padding: 0.9em 1em;
     border: 1px solid var(--rule);
     border-radius: 0.6em;
-    background: white;
+    background: var(--paper);
   }
 }
 
@@ -298,4 +298,28 @@ main {
   & .rehype-twoslash-popover-description {
     margin-block-start: 0.5em;
   }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --ink: #e9e9f0;
+    --muted: #afb0bf;
+    --paper: #191b23;
+    --rule: #393d4b;
+    --code: #101119;
+    --accent: #9dbaff;
+    --mark: #655918;
+    background: var(--paper);
+  }
+
+  header { background: var(--paper); }
+  :not(pre) > code { background: var(--rule); }
+}
+
+header .pages-link { display: none; }
+
+@media (max-width: 40rem) {
+  header .pages-link { display: inline; }
+  header nav a:not(.brand, .pages-link, :last-child) { display: none; }
 }

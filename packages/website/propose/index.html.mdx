@@ -45,13 +45,17 @@ import { proposing, propose, type Queue } from "bruh/propose"
 
 const room = replica(proposing(commanded), {
   initial: { state: { peers: {} }, v: 0, n: 0, pending: {}, refused: {} } as Queue<Room, Command>,
-  send:    async (sent, signal) => (await fetch("/room", { method: "POST", body: JSON.stringify(sent), signal })).json()
+  send:    async (sent, signal) => {
+    const response = await fetch("/room", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(sent), signal })
+    if (!response.ok) throw new Error(`Room sync failed (${response.status})`)
+    return response.json()
+  }
 })
 
 const outcome = await room.edit(queue => propose(queue, "membership", { kind: "join", name: "Ana" }))
 ```
 
-A pending command is shown applied, and one the transition would refuse shows nothing. An edit is refused if the decider refused any of its commands, `replaced` only if newer commands took every one's place before they were decided, and otherwise accepted. A refusal of a command already replaced under its key restores nothing.
+A pending command is shown applied, and one the transition would refuse shows nothing. An edit is refused if the decider refused any of its commands, `replaced` only if newer commands took every one's place before they were decided, or `unknown` if the proposer's identity changed before a decision was heard. Accepted parts stay accepted. Repeating the same pending command under its key shares its eventual answer. A refusal of a command already replaced under its key restores nothing.
 
 Where a command is durable, the page that proposed it may be gone when it's decided, so the refusal also stays in the queue (`queue.refused`, by key) until the key is proposed again or the app drops it.
 

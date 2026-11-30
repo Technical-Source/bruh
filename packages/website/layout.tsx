@@ -7,7 +7,7 @@ import { sections } from "./pages.mts"
 export default ({ title, description, children }: { title: string, description: string, children?: BruhChild }) =>
   <Shell title={title} description={description}>
     <section class="docs">
-      <aside>
+      <aside id="pages" tabindex="-1">
         <nav aria-label="Pages">
           {sections.map(({ name, pages }) =>
             <>

@@ -1,4 +1,5 @@
-import { dirname } from "node:path"
+import { readdir, readFile } from "node:fs/promises"
+import { dirname, resolve } from "node:path"
 import { createRequire } from "node:module"
 import { defineConfig } from "vite"
 import bruh from "vite-plugin-bruh"
@@ -37,7 +38,31 @@ const twoslash = {
 }
 
 export default defineConfig({
+  appType: "mpa",
   plugins: [
+    {
+      name: "docs-pages",
+      async configurePreviewServer(server) {
+        const dist = resolve(server.config.root, server.config.build.outDir)
+        const files = new Set(await readdir(dist, { recursive: true }))
+        const missing = await readFile(resolve(dist, "404.html"))
+        return () => server.middlewares.use((req, res, next) => {
+          // Vite has resolved clean page URLs to their HTML filenames at this point.
+          if (files.has(req.url.split("?")[0].slice(1))) return next()
+          res.writeHead(404, { "content-type": "text/html; charset=utf-8" })
+          res.end(req.method === "HEAD" ? undefined : missing)
+        })
+      },
+      transformIndexHtml(_, { path }) {
+        if (path === "/404.html")
+          return [{ tag: "meta", attrs: { name: "robots", content: "noindex" } }]
+        const url = new URL(path.replace(/\/index\.html$/, "/").replace(/\.html$/, ""), "https://bruhjs.com").href
+        return [
+          { tag: "link", attrs: { rel: "canonical", href: url } },
+          { tag: "meta", attrs: { property: "og:url", content: url } }
+        ]
+      }
+    },
     bruh({
       mdxOptions: {
         remarkPlugins: [remarkGfm],

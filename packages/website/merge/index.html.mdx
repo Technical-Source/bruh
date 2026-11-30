@@ -20,8 +20,11 @@ import { merging, written, type Device, type Entries } from "bruh/merge"
 const things = replica(merging, {
   initial: { by: crypto.randomUUID(), entries: {}, unsent: [] } as Device,
   wait:    500,
-  send:    async (sent: Entries, signal) =>
-    (await fetch("/api/state", { method: "POST", body: JSON.stringify([sent, Date.now()]), signal })).json()
+  send:    async (sent: Entries, signal) => {
+    const response = await fetch("/api/state", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify([sent, Date.now()]), signal })
+    if (!response.ok) throw new Error(`Settings sync failed (${response.status})`)
+    return response.json()
+  }
 })
 
 await things.edit(device => written(device, "units", "metric", Date.now()))
@@ -45,7 +48,7 @@ const exchange = (sent: Entries, asked: number) => {
 }
 ```
 
-A device whose clock runs ahead says so by sending its own time (`asked`), and its stamps are taken back by as much, so its writes are ordered against other devices' by when they were made, and a late retry of an old one doesn't win. No stamp is later than the hub's clock, so a device can't win every write after it. The hub keeps each write's own stamp from its writer (`wrote`), so it orders one device's writes by that device's clock whatever order they arrive in: two tabs can exchange at once, with no lock between them.
+A device whose clock runs ahead says so by sending its own time (`asked`), and its stamps are taken back by as much, so its writes are ordered against other devices' by when they were made, and a late retry of an old one doesn't win. The hub clamps a new writer's time to its own clock. For another write from the same writer, it may advance the previous stamp by one millisecond to preserve order. The hub keeps each write's own stamp from its writer (`wrote`), so it orders one device's writes by that device's clock whatever order they arrive in: two tabs can exchange at once, with no lock between them.
 
 Run `absorbed` inside the hub's own storage, a transaction or a Durable Object. A D1 table of a row a key can do the same in one statement, which notunh does: newer by version first, then as `absorbed` decides.
 
