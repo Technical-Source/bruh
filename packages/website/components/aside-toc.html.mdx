@@ -5,7 +5,7 @@ export default props =>
 
 # `<bruh-aside-toc>`
 
-A page's contents, as a list of links to its headings, each weighted by how much of its section is in view. The aside of this page is one: scroll, and the sections you're reading stand out.
+This element links to headings and weights each link by how much of its section is visible. Scroll a wide docs page to see the current sections stand out in the sidebar.
 
 ```ts
 import "bruh/components/aside-toc"
@@ -27,7 +27,7 @@ import "bruh/components/aside-toc"
 | `max-level` | the deepest level to list, from 2 to 6: 3 by default |
 | `probabilistic-influence` | from 0 to 1, how much where a section sits in the view counts (where eyes rest, about a fifth of the way down) against how much of it, or of the view, it fills: 0.1 by default |
 
-Headings come from the page, so the page says which. This site's script lists every `h2` and `h3` of its content:
+Give each heading an ID, then pass the ordered IDs in `headings`. This site collects its article’s `h2` and `h3` elements:
 
 ```ts
 document.querySelector("bruh-aside-toc")?.setAttribute("headings",
@@ -39,7 +39,7 @@ document.querySelector("bruh-aside-toc")?.setAttribute("headings",
 
 ## Styling
 
-It renders an `<ol>` of links in its own light DOM, so the page's styles apply. Each item has a class for its level, `bruh-aside-toc--level-2` and so on, and a `--prominence` from 0 to 1, which a paused animation can turn into any style at all:
+Style the generated light-DOM `<ol>` with ordinary CSS. Each item has a level class such as `bruh-aside-toc--level-2` and a `--prominence` value from 0 to 1:
 
 ```css
 bruh-aside-toc li {

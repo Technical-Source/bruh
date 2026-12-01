@@ -5,7 +5,7 @@ export default props =>
 
 # Reactive values
 
-`bruh/reactive` is the core everything else is made of: values to write, values derived from what they read, effects that run again when what they read changes, and scopes that own whatever an effect makes. It's small and has no dependencies.
+Keep the values a user can change in `r`. Derive what the page can calculate, and use `watch` when a change needs to do something outside the calculation, such as writing to storage.
 
 ## Values
 
@@ -22,7 +22,7 @@ count.peek()
 const user = r<{ name: string }>()
 ```
 
-A write that's the same as the value (SameValueZero, as a `Map` compares keys) changes nothing. Pass `isEqual` for anything else:
+Writes use SameValueZero, the equality rule for `Map` keys. Supply `isEqual` to compare by content:
 
 ```ts
 import { r } from "bruh/reactive"
@@ -32,7 +32,7 @@ const point = r({ x: 0, y: 0 }, { isEqual: (a, b) => a.x === b.x && a.y === b.y 
 
 ## Derived values
 
-`r(() => …)` is a value derived from whatever it reads. It's computed when it's read, cached until something it read changes, and never shows a mix of old and new inputs. What it reads can differ from one run to the next, and only what it read last time counts:
+A derived value runs on first read and caches its result. Each run tracks only the values it read. Here, clearing the route also stops the result from depending on `buses`:
 
 ```ts
 import { r } from "bruh/reactive"
@@ -42,7 +42,7 @@ const buses = r<Record<string, string[]>>({})
 const shown = r(() => route.value ? buses.value[route.value] ?? [] : [])
 ```
 
-To track only some values, list them first, and the function runs untracked:
+Give an explicit dependency list to control which writes trigger recomputation:
 
 ```ts
 import { r } from "bruh/reactive"
@@ -79,7 +79,7 @@ const prefs = r({ units: "imperial" })
 watch([prefs], () => localStorage.setItem("prefs", JSON.stringify(prefs.value)), { skipFirst: true })
 ```
 
-Effects run in a microtask after the writes that change what they read, each once, in the order they were made. `flush()` runs them now, as a test does before checking, `batch(f)` holds a flush until `f` is done, and `untrack(f)` reads without tracking.
+Writes in one turn schedule each affected watch once, in creation order. Use `flush()` to run queued effects now, `batch(f)` to hold a flush until `f` returns, and `untrack(f)` to read without collecting dependencies.
 
 ## Scopes
 
@@ -102,7 +102,7 @@ scope.dispose()
 }
 ```
 
-Each run of a `watch` has a scope of its own, made only if something asks for it, and disposed before the next run. So what a run makes lasts exactly as long as that run, and `getScope()!.signal` aborts a request the next run supersedes:
+Inside a watch, `getScope()!.signal` aborts when that run is superseded or stopped. Pass it to work that should end with the run:
 
 ```ts
 import { r, watch, getScope } from "bruh/reactive"

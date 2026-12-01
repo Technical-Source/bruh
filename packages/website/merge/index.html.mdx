@@ -5,13 +5,11 @@ export default props =>
 
 # bruh/merge
 
-`bruh/merge` is for data nobody has to decide, like settings changed on two devices: a record of keys, each holding the value of its latest write, by when it was made and then by which device made it. Any two copies merge to the same thing in any order, so there's nothing to refuse. One party, the hub, is trusted about time, and clamps every stamp to its own clock.
-
-It's plain functions over plain JSON: `merging` is the [replica](/replica/) policy for a device's copy, and `absorbed` is the hub's side.
+Use last-write-wins registers for settings such as units or theme. Changing units on a phone and theme on a laptop preserves both. If both change units, the later stamp wins; the writer ID breaks a tie.
 
 ## A device
 
-A device's copy is who it is, each key's entry, and the keys written since the hub last took them. `written` is an edit:
+Each device keeps its writer ID, its current entries, and the keys it still needs to send. `written` updates the entry and its pending status as one edit:
 
 ```ts
 import { replica } from "bruh/replica"
@@ -31,11 +29,11 @@ await things.edit(device => written(device, "units", "metric", Date.now()))
 things.value.value // every entry, this device's unsent writes included
 ```
 
-A write is pending until the hub has taken it. One edit can write several keys, and it's `replaced` only once every key it wrote is written again here before the hub takes it; otherwise it's accepted once the hub has taken the rest. A write is never stamped earlier than the one it replaces, so a device's quick rewrite stays later than its write, however its clock is set.
+A write stays pending until the hub takes it or a newer local write supersedes it. An edit spanning several keys is `replaced` only if every key was superseded before acknowledgement.
 
 ## The hub
 
-The hub keeps what devices send merged in at its own clock, and answers with everything it keeps:
+The hub merges the incoming entries and returns its current copy:
 
 ```ts
 import { absorbed, type Entries } from "bruh/merge"
@@ -48,9 +46,9 @@ const exchange = (sent: Entries, asked: number) => {
 }
 ```
 
-A device whose clock runs ahead says so by sending its own time (`asked`), and its stamps are taken back by as much, so its writes are ordered against other devices' by when they were made, and a late retry of an old one doesn't win. The hub clamps a new writer's time to its own clock. For another write from the same writer, it may advance the previous stamp by one millisecond to preserve order. The hub keeps each write's own stamp from its writer (`wrote`), so it orders one device's writes by that device's clock whatever order they arrive in: two tabs can exchange at once, with no lock between them.
+`asked` is the device’s clock when it sends. The hub adjusts for a clock running ahead and retains the original writer stamp in `wrote`. If a late retry arrives after a newer write from that device, the hub can discard it. Quick successive writes can advance the hub stamp by one millisecond to preserve their order.
 
-Run `absorbed` inside the hub's own storage, a transaction or a Durable Object. A D1 table of a row a key can do the same in one statement, which notunh does: newer by version first, then as `absorbed` decides.
+Read, merge, and persist atomically at the hub so simultaneous exchanges see each other’s writes.
 
 ## Merging copies
 
@@ -64,5 +62,3 @@ declare const laptop: Entries
 // ---cut---
 const both = merged(phone, laptop)
 ```
-
-Each of these is a law, tested against devices with clocks off by up to an hour, writes and exchanges in any order, and answers lost on the way back.

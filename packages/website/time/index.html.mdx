@@ -5,11 +5,11 @@ export default props =>
 
 # bruh/time
 
-`bruh/time` is for values that arrive: a result asked for whenever its input changes, a result asked for every so often, and a value read again on a cadence. A cadence is a plain function, so a test can pulse one by hand.
+Let the source of change choose the operation. A search query changes when someone types (`resource`); bus arrivals also change while the query stays the same (`poll`); a countdown needs periodic reads of the local clock (`sampled`).
 
 ## Resources
 
-`resource(input, evaluate)` is the result of evaluating a reactive input, asked for again whenever the input changes, which aborts the evaluation in flight:
+A new input starts an evaluation and aborts the preceding one. Pass the signal to `fetch` so changing the query cancels the old request:
 
 ```ts
 import { r } from "bruh/reactive"
@@ -27,9 +27,9 @@ found.pending.value // whether a result is still coming
 found.error.value   // what the last attempt failed with
 ```
 
-It asks nothing until `last`, `pending`, or `error` is first read, or `start()` is called, and stops with the current scope. The last result stays while a newer one is coming and after one fails, so a page shows what it had instead of a spinner. Pass the `signal` on, as it's what stops a superseded evaluation.
+The first read of `last`, `pending`, or `error` starts the resource. You can also call `start()`. Keep rendering `last` during refreshes or failures; its `received` timestamp tells you how old it is. Disposing the scope stops the evaluation.
 
-An evaluation can be an async generator, whose values arrive as `partial` results, pending until it returns, with what it throws as its `error`. A stream that stays open keeps the evaluation pending. Its timeout covers the whole evaluation. That's how [bruh/json](/json/) streams a reply into a resource.
+An async generator publishes each yield as `last.value` with `partial: true`. Completion clears the partial flag; a throw sets `error`. The timeout covers the whole evaluation, including time between yields. See [streaming JSON](/json/).
 
 | Option | What it does |
 |---|---|
@@ -41,7 +41,7 @@ An evaluation can be an async generator, whose values arrive as `partial` result
 
 ## Polls
 
-`poll(input, evaluate, { every })` also asks again every so often, but only while `active`, skipping a pulse while it's still asking. Inactive, it schedules nothing and aborts what's in flight, and becoming active asks at once:
+A poll also evaluates on a cadence. It skips pulses while busy, aborts when `active` becomes false, and refreshes immediately when active again:
 
 ```ts
 import { r } from "bruh/reactive"
@@ -64,7 +64,7 @@ buses.refresh() // ask now, as after a pull to refresh
 
 ## Sampling
 
-`sampled(f, cadence)` is `f()` now, and again on each pulse, until the current scope is disposed. What `f` reads isn't tracked, so it's for values nothing announces, like the time:
+Use `sampled(f, cadence)` for a synchronous value without change notifications. It reads `f` initially and on each pulse. Reads inside `f` do not become dependencies.
 
 ```ts
 import { r } from "bruh/reactive"
@@ -77,7 +77,7 @@ const scrolled = sampled(() => scrollY, frame())
 
 ## Cadences
 
-A cadence is `(pulse) => stop`. `every(ms)` pulses on an interval, `frame()` before each repaint, and `backoff(delays)` after each delay in turn, then the last over and over, from the first each time it's started. `whileOnline(cadence)` runs one only while the browser is online, and pulses once it's back, as a replica's retry does by default. Anything else is a few lines:
+A cadence takes a pulse callback and returns its cleanup. `every(ms)` uses an interval, `frame()` follows repaint, and `backoff(delays)` repeats the last delay until stopped. `whileOnline(cadence)` stops offline, pulses on reconnect, and restarts the cadence from the beginning. A visibility change can supply a cadence too:
 
 ```ts
 import type { Cadence } from "bruh/time"
