@@ -5,11 +5,11 @@ export default props =>
 
 # Custom elements
 
-A component that needs to be an element, to be used from HTML or another framework, is a custom element. bruh gives two base classes for writing one, and its own elements ([the aside's contents](/components/aside-toc), [the Intl elements](/components/intl/)) are made of them.
+Use a custom element when plain HTML or another framework should be able to use your component by tag name.
 
 ## `CustomElement`
 
-`HTMLElement` with the custom element callbacks and statics typed, so they're checked and documented as you write them: `observedAttributes`, `formAssociated`, `disabledFeatures`, `connectedCallback`, `attributeChangedCallback`, `connectedMoveCallback`, and the form callbacks.
+Extend `CustomElement` for typed platform callbacks, including attribute changes, moves, and form callbacks:
 
 ```ts
 import { CustomElement } from "bruh/components/custom-elements"
@@ -26,7 +26,7 @@ customElements.define("x-clock", Clock)
 
 ## `BruhCustomElementBase`
 
-Each observed attribute is a reactive value, parsed as you say, and `mountedCallback` runs the first time the element is connected, in the scope it was made in. So an element made in JSX is cleaned up with what made it:
+Extend `BruhCustomElementBase` when attributes drive reactive DOM. Declare parsers for structured values and create bindings in `mountedCallback`, called on first connection in the element’s creation scope:
 
 ```tsx
 import { r } from "bruh/reactive"

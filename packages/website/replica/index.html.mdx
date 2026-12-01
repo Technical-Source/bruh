@@ -5,14 +5,13 @@ export default props =>
 
 # bruh/replica
 
-A replica is state an authority owns, as this context has it: what the authority last said, with what's proposed here and not yet answered laid over it. Once answered, an edit gives way to what the authority says, and once refused, it's gone.
+A room can show your new name before the server answers. The replica builds that view from the last confirmed room plus your pending rename. A refusal removes the rename and reveals the confirmed name.
 
-That's three things the app picks, and one that bruh owns:
+Choose three things:
 
-- **The policy**, which says how a kind of shared data works: [`proposing`](/propose/), one authority deciding commands; [`merging`](/merge/), last write wins; or [Automerge](/automerge/), nobody deciding.
-- **The document**, in memory, or [kept](/kept/) so every tab and the service worker share it, and what's pending in it.
-- **The transport**, a function: `fetch`, a [server function](/rpc/), a socket's `send`, or a sync message.
-- **bruh owns** what every app wrote by hand: the overlay as a value, the exchange, and the status.
+- **Policy.** [Propose commands](/propose/) when a server can refuse them, [merge writes](/merge/) when each key has a winner, or use [Automerge](/automerge/) for peer changes.
+- **Storage.** Use memory for one session or [kept](/kept/) to share pending edits across tabs and reloads.
+- **Transport.** Return an answer from `send` for request/response. For a socket, send the message and pass later answers to `take`.
 
 ```ts
 import { replica } from "bruh/replica"
@@ -39,7 +38,7 @@ room.error.value   // why the last exchange failed, until one doesn't
 
 ## Edits
 
-An edit is a function of the document, as a kept document's is, so it's the policy's own plain function: `propose(queue, key, command)`, `written(device, key, value, now)`, or `Automerge.change(doc, f)`. It resolves once its outcome is known, however long that takes offline:
+Pass `edit` a function of the current document. It applies the proposal locally and returns a promise for its outcome. An offline edit can wait across many failed exchanges.
 
 ```ts
 import { replica } from "bruh/replica"
@@ -60,13 +59,13 @@ switch (outcome.kind) {
 }
 ```
 
-A refusal is an outcome, not an error. An edit is `replaced` only when newer edits here took the place of everything it did (each key it wrote, or each command it proposed) before it was answered; otherwise its outcome is what became of the rest. A newer intent can replace one already sent. The outcome describes the local proposal; the authority may already have applied it before its answer arrived. Of the remaining parts, a refusal takes precedence over an unknown outcome, then acceptance. `unknown` comes only where the authority can forget who a proposer is, as a room does when a socket reconnects as someone new.
+For a multi-part edit, `replaced` means newer local edits superseded **every** part before its answer arrived. The authority might already have applied a superseded part. Once the remaining parts settle, a refusal takes precedence over an unknown outcome, then acceptance. A reconnect under a different identity can make an old decision unknowable.
 
-Waiting can be stopped with a `signal`, as a tap handler offline might, and the edit stays pending all the same.
+Aborting the caller’s `signal` rejects its wait. The proposal stays queued. A strict store can also reject an edit it could not save.
 
 ## The exchange
 
-Exchanges go one at a time. Edits made while one is in flight go together in the next, or together after `wait` ms, and it goes again while the authority answers something new. One that fails leaves everything pending, sets `error`, and is sent again on `retry`: by default a backoff from 1 s to a minute that waits while the browser is offline. A transport failure leaves the edit pending. Aborting the edit's wait rejects that caller's promise, and a strict store can reject a write it could not save.
+The replica runs one exchange at a time and batches edits made in flight into the next one. A failed exchange records `error` and leaves proposals pending. The default retry backs off from one second to one minute and pauses offline.
 
 | Option | What it does |
 |---|---|
@@ -77,11 +76,11 @@ Exchanges go one at a time. Edits made while one is in flight go together in the
 | `timeout` | ms an exchange may take before it's given up on |
 | `wait` | ms an edit waits before it's sent, so edits made in a row go together |
 
-`sync()` exchanges now, whether or not anything is pending, as on load, coming online, or a new socket. It resolves once an exchange begun after it was called is done, with the ones its answer leads to, and gives why the last of them failed, or `undefined`. It never rejects, and an exchange already under way is someone else's.
+Call `sync()` on load or reconnect, even with no pending edits. It waits for an exchange begun after the call and any follow-ups its answer requires. It resolves with the last exchange’s failure or `undefined`. Use that return value to report a particular refresh.
 
 ## Answers heard without asking
 
-A successful socket send finishes the exchange. The edit stays pending until the policy can settle it from an answer. Where answers come over a socket, `send` returns nothing, and `take(answer)` takes each one in, whether it answers what was sent or tells everyone of a change. This is a room in ccall, shortened:
+A socket send finishes when the socket accepts the message. The edit settles later, when the authority answers. Pass replies and unsolicited updates through the same `take` method:
 
 ```ts
 import { replica } from "bruh/replica"
@@ -138,7 +137,7 @@ type Policy<D, V, M, A> = {
 }
 ```
 
-So an app's own rule is a spread over one. notunh keeps its settings merged by writer, but takes a newer format's value first:
+Override one policy function to change one rule. For example, these settings prefer the newer data format before comparing writer timestamps:
 
 ```ts
 import { replica } from "bruh/replica"
@@ -162,4 +161,4 @@ const prefs = replica({ ...merging, taken: (device: Device, answer: Entries, sen
 })
 ```
 
-A [resource](/time/#resources) is the read-only case, and they share words: `pending`, `error`, `retry`, `retries`, `timeout`, and a `signal` that stops a wait. A resource is driven by an input, and a replica by edits.
+For reads driven by a changing input, use a [resource](/time/#resources).

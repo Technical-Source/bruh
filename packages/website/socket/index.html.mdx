@@ -5,7 +5,7 @@ export default props =>
 
 # bruh/socket
 
-`connected(url)` is a WebSocket kept open, as a reactive value: the open socket, or `undefined` while there's none. It's reactive because the socket itself changes every time it reconnects.
+A phone can lose its network while the browser still considers a socket open. `connected(url)` exposes the current open WebSocket as a reactive value. A watch can attach listeners to each new socket and remove them when it goes away.
 
 ```ts
 import { watch } from "bruh/reactive"
@@ -24,11 +24,11 @@ watch(() => {
 })
 ```
 
-Nothing opens until the value is first read, and the socket closes with the current scope.
+The first read opens the connection. The value is `undefined` while connecting or disconnected. Disposing the owning scope closes the socket.
 
 ## Staying open
 
-A socket that's lost is tried again, backing off from a quarter second to 16 s. It's lost when it closes, and when it goes quiet: by default it sends `"ping"` every 20 s, and drops the socket if no message arrives within 10 s after a ping, as a phone that changed networks may keep one open without noticing. One that isn't open within 30 s is given up on too. A Durable Object answers the ping with `setWebSocketAutoResponse`, without waking.
+By default, opening times out after 30 seconds. Once open, the socket sends `"ping"` every 20 seconds. Any incoming message within 10 seconds of the ping keeps it alive. After a loss, retries back off from 250 ms to 16 seconds. Configure the server to answer idle pings.
 
 | Option | What it does |
 |---|---|
@@ -55,4 +55,4 @@ const socket = connected("/sync", {
 
 `webSocketURL(url)` is a URL as a page means it: relative to the page, and `ws:` or `wss:` to match it.
 
-What a socket carries is the app's own protocol. To keep shared state over one, make it a [replica](/replica/#answers-heard-without-asking)'s transport.
+Use [replica.take](/replica/#answers-heard-without-asking) when incoming messages carry shared-state updates.

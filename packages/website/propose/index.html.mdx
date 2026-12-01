@@ -5,9 +5,7 @@ export default props =>
 
 # bruh/propose
 
-`bruh/propose` is for data one party decides, like a room's members or a device's reminders: the proposer sends commands, and the decider applies each one once, or refuses it with a reason. Sending twice, late, or from two tabs at once is harmless.
-
-A proposer numbers its commands 1, 2, 3, one pending a key, a newer one replacing an older. The decider keeps, for each proposer, the highest number it has decided, and ignores anything at or below it. What a command does is one function of the app's, a transition, which the proposer shows pending commands with and the decider decides with:
+Two people can ask for the last place in a room. Both pages can preview a join, but the server decides who gets the place. Write the rule once as a transition from state and command to either new state or a refusal.
 
 ```ts
 import type { Transition } from "bruh/propose"
@@ -28,11 +26,9 @@ const commanded: Transition<Room, Command> = (room, command, by) => {
 }
 ```
 
-A refusal is the transition's value, `{ refused: reason }`, not an exception.
-
 ## The proposer
 
-`proposing(transition)` is the [replica](/replica/) policy for a proposer. Its document is a queue: the decider's state as last taken, and what's pending over it. `propose(queue, key, command)` is an edit:
+A proposer keeps the confirmed state and one pending command per key. Choose a key by what a newer intent can replace. Here a join and a leave both change membership:
 
 ```ts
 import type { Transition } from "bruh/propose"
@@ -55,13 +51,13 @@ const room = replica(proposing(commanded), {
 const outcome = await room.edit(queue => propose(queue, "membership", { kind: "join", name: "Ana" }))
 ```
 
-A pending command is shown applied, and one the transition would refuse shows nothing. An edit is refused if the decider refused any of its commands, `replaced` only if newer commands took every one's place before they were decided, or `unknown` if the proposer's identity changed before a decision was heard. Accepted parts stay accepted. Repeating the same pending command under its key shares its eventual answer. A refusal of a command already replaced under its key restores nothing.
+The view applies each pending command the transition allows. Repeating an identical pending command under its key shares its eventual answer. A different command replaces it. A late refusal of the old command leaves the new one alone. See [edit outcomes](/replica/#edits) for multi-command edits.
 
-Where a command is durable, the page that proposed it may be gone when it's decided, so the refusal also stays in the queue (`queue.refused`, by key) until the key is proposed again or the app drops it.
+A durable queue keeps refusals in `queue.refused[key]` until the app clears them or proposes that key again. A reopened page can explain a refusal the original caller missed.
 
 ## The decider
 
-`decide` runs inside the decider's own storage transaction, as who the app says sent the request:
+Run `decide` in the same transaction that saves its result. Supply the authenticated proposer as `by`:
 
 ```ts
 import type { Transition } from "bruh/propose"
@@ -81,14 +77,12 @@ const answer = (by: string, sent: Sent<Command>) =>
   })
 ```
 
-Proposals above the proposer's number are put to the transition in order, each once. One it refuses, one over `bytes` of JSON, or one it throws on (as a command that isn't one) is refused, changing nothing. `accepted` lists what took effect, for the app's own effects, like telling everyone in the room.
+Each proposal carries a sequence number. The decider records the highest number decided per proposer and skips earlier numbers on retry. `accepted` lists newly applied commands for effects such as broadcasting the room. Oversized commands and transition failures produce refusals.
 
-The limits are required: at most `pending` commands are decided a request, and none while that many refusals wait to be heard, so what's stored for a proposer is one number and at most `pending` reasons, whatever it sends.
+`bytes` limits each command’s JSON size. `pending` limits decisions per request and bounds the refusal reasons kept until the proposer acknowledges them.
 
 ## Who's asking
 
-A request made as anyone but `by` decides nothing, and its answer says who `by` is. A queue that didn't know who it is keeps what's pending, numbered after what that one has had decided. One that was someone else drops it, and those edits' outcomes are `unknown`, as they weren't this one's to make. So nothing is ever decided as someone it wasn't proposed as.
+The decider answers an identity mismatch without applying commands. On first contact, the queue adopts the assigned identity and renumbers its pending commands. If an established identity changes, the queue drops its old commands and their waiters receive `unknown`.
 
-A decider that starts over (`v: Date.now()`) is still later than any state its proposers took from the one before, and a proposer that loses its storage is told where its numbers stand before anything is decided.
-
-Each of these is a law, tested against a world of proposers whose requests and answers are delayed, duplicated, reordered, and lost, with either side losing its storage along the way.
+Give a restarted decider a version newer than the snapshots clients still hold. The example seeds it with `Date.now()`; that assumes the clock has advanced beyond those versions.

@@ -5,9 +5,9 @@ export default props =>
 
 # Automerge as a policy
 
-[Automerge](https://automerge.org) is for data where nobody decides: every peer's change merges, so nothing is ever refused. Its sync protocol fits a [replica](/replica/) as a policy of six plain functions, with no adapter of bruh's. An edit is accepted once the peer has it.
+Use [Automerge](https://automerge.org) when peers can edit independently and merge later. Each peer keeps its document plus a separate sync state for each connection.
 
-The document is Automerge's document with its sync state, since Automerge's sync state records what was sent, so sending changes the document. That's what a policy's `sent` is for:
+Generating a sync message also computes the sender’s next sync state. The replica’s `sent` hook records it; `taken` applies the peer’s reply:
 
 ```ts
 import * as Automerge from "@automerge/automerge"
@@ -29,9 +29,9 @@ const automerge: Policy<Synced, Count, Uint8Array, Uint8Array> = {
 }
 ```
 
-An empty send queue can mean a message is in flight. `hasOurChanges` checks what the peer has acknowledged. This policy waits until the peer confirms the current document, so an edit can wait for later edits too.
+An empty send queue can mean bytes are in flight. `hasOurChanges` checks acknowledgement. This policy accepts an edit once the peer confirms the current document, so later edits can extend the wait.
 
-Use one sync state per peer session. This example assumes an open, reliable, ordered binary channel with a single peer. On a new connection, keep the document and start a fresh sync state. A failed send after `sent` advanced that state also needs a fresh handshake.
+Start with an open, reliable, ordered binary channel. Keep the document across reconnects, but start a fresh handshake for the new session. Also restart the handshake if sending fails after `sent` advances the sync state.
 
 ```ts
 import * as Automerge from "@automerge/automerge"

@@ -5,7 +5,7 @@ export default props =>
 
 # The Vite plugin
 
-vite-plugin-bruh is the little Vite needs to build a bruh site: pages rendered by a module of yours, MDX, bruh's JSX, a release manifest in each page's head, and server functions. Everything else is Vite's.
+Use vite-plugin-bruh to build HTML from server JSX or MDX. It also configures JSX, generates client RPC stubs, and can write release manifests for offline pages.
 
 ```ts
 import { defineConfig } from "vite"
@@ -20,7 +20,7 @@ export default defineConfig({
 
 ## Pages
 
-A page is a module named like the page it renders, `about.html.tsx` or `about/index.html.mdx` for `/about`, whose default export gives the page's HTML, or a promise of it. In dev it's rendered on each request, and edits reload it, its imports included. In a build, every one is an input, so Vite takes the HTML it renders as though it were `about.html`, scripts and styles included:
+The module path determines the output: `about.html.tsx` builds `about.html`; `about/index.html.mdx` builds `about/index.html`. Export a function returning HTML or a promise of HTML. Vite renders it per request in dev and processes its scripts and styles at build time.
 
 ```tsx
 /** @jsxImportSource bruh/server */
@@ -39,7 +39,7 @@ export default () =>
 
 ## MDX
 
-A page can be MDX, with bruh's server JSX for its elements. Its default export is its layout, which gets the content as `children`. This page is one:
+An MDX layout receives the rendered content as `children`:
 
 ```mdx
 import Layout from "../layout.tsx"
@@ -49,7 +49,7 @@ export default props => <Layout {...props} title="The Vite plugin" />
 # The Vite plugin
 ```
 
-`mdxOptions` go to [@mdx-js/rollup](https://mdxjs.com/packages/rollup/), for remark and rehype plugins: this site uses GFM, starry-night for highlighting, and twoslash, which checks every example against bruh's types as the site builds.
+Pass remark and rehype plugins through `mdxOptions`. This site uses them to render GitHub-flavored Markdown, highlight code, and typecheck TypeScript examples.
 
 ## JSX
 
@@ -57,7 +57,7 @@ The plugin sets the automatic JSX runtime, so a file only needs `jsxImportSource
 
 ## Release manifests
 
-`manifest: { release }` makes each built page's head say when it was built and every file of code it can come to run, including what it imports later and its workers' scripts, which is what [bruh/sw](/sw/) keeps a page whole by:
+Enable `manifest` when an [offline shell](/sw/) needs to stage a whole release. The generated head includes code loaded later, such as dynamic chunks and worker scripts:
 
 ```ts
 import { defineConfig } from "vite"
@@ -72,7 +72,7 @@ A page names a data file it loads by a link with a `data-name`, and one that isn
 
 ## Server functions
 
-A module named `*.server.mts` is a server module. Imported by the page's code, it's only stubs that call the server through [bruh/rpc](/rpc/), with none of its code. On the server, `virtual:bruh/rpc` gives the functions the rest of the app imports, and the base to serve them under:
+In a client import, a `*.server.mts` module becomes stubs that call [RPC](/rpc/). Server code stays on the server:
 
 ```ts
 // @filename: profile.server.mts
@@ -87,4 +87,6 @@ if ("refused" in answer)
   console.log(answer.refused)
 ```
 
-Discovery scans the source tree, including barrels that no page uses. Named value imports and re-exports register those names. A namespace import, star re-export, or literal dynamic import registers all named value exports of that server module. Type-only imports register nothing. Each procedure checks who can call it. Imports are followed as Vite resolves them, through `resolve.alias` and package.json `imports` too, and MDX pages' imports count. `rpc: { base: "/api" }` changes the base from `/rpc`, `include` what counts as a server module, and `rpc: false` turns it off. [Serving them](/rpc/#with-the-plugin) is a line.
+`virtual:bruh/rpc` registers named value imports and re-exports across the source tree, including unused barrels. Namespace imports, star re-exports, and literal dynamic imports register all named value exports. Type-only imports register none. Vite resolves aliases and package imports; MDX imports count only in ESM blocks.
+
+Set `rpc.base` for the route (default `/rpc`), `rpc.include` for server filenames, or `rpc: false` to disable stubs. [Mount the registry](/rpc/#with-the-plugin) and authorize each procedure.

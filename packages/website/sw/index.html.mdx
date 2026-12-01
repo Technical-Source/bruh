@@ -5,11 +5,11 @@ export default props =>
 
 # bruh/sw
 
-`shell(capabilities, policy)` is an offline-first service worker: every page, its code, and its data are answered from the cache at once, and the network is checked behind them. A newer copy of a page is kept only once everything it names is kept, so a kept page always opens whole offline, and its open windows are told, to swap in new data or reload for new code. Hashed files never change, so they're kept until no generation of any page needs them.
+A cached page needs the assets from its own release. `shell` serves that copy immediately and stages the next release in the background. It promotes the new page only after its required files are cached.
 
 ## A page is its manifest
 
-A page's head says what it is: when it was built, the code it can come to run, and the data it loads by name. vite-plugin-bruh's [`manifest`](/vite/#release-manifests) option writes it, and `bruh/sw/manifest` reads it, in the page, the service worker, or a server:
+The page head identifies its release, code, and named data. The Vite [manifest option](/vite/#release-manifests) writes these tags; `bruh/sw/manifest` reads them:
 
 ```html
 <meta name="release" content="2026-11-30T08:00:00.000Z">
@@ -22,7 +22,7 @@ A data file's `required` paths must be fetched before the release is ready. Its 
 
 ## The worker
 
-The shell is made of operations over the state they share, and making one listens to nothing: the app's own listeners call them, so which cache, which requests are pages, and when to install and activate are the app's to say. `fetchHandler` is the one composition most apps add. notunh's, shortened:
+The app owns the service worker’s event listeners and cache policy. This example installs the home page, claims clients on activation, and passes fetch events to the shell:
 
 ```ts
 /// <reference lib="webworker" />
@@ -55,14 +55,14 @@ self.addEventListener("fetch", sw.fetchHandler({
 }))
 ```
 
-A request is a page, a `brand` file of a fixed name (an icon, the web manifest), a `hashed` file that never changes, or `live`, left alone.
+Classify navigation as `page`, fixed-name assets such as icons as `brand`, immutable assets as `hashed`, and network-only requests as `live`.
 
 ## Two contracts
 
-Answering a request is best effort about the cache: a failed put, a full quota, or a cache that won't open never fails a response. Keeping a release is strict: a file that can't be kept, that answers as something other than what its name says (a captive portal's sign-in page in place of a script), or that doesn't arrive by the `deadline` keeps the release from being kept. Neither holds up the other for long.
+A cache write can fail while the network response still reaches the caller. Staging a release is stricter. A missing file, a captive portal returning HTML for a script, or a missed deadline leaves the previous page in place.
 
-When the quota is hit, what no generation needs goes first, then whatever `surrender` names, cheapest to refill first. A generation is in use while it's a kept page's current or previous copy, or an open window says it runs it.
+Pruning protects each cached page’s current and previous generations and any generation an open window reports using. Under quota pressure, the shell drops unneeded files first, then files named by `surrender`.
 
 ## Windows
 
-A window hears two things from the shell, as messages from its service worker: `{ census: true }` with a port, on which it answers the generation it runs, and `{ page: html }`, a newer copy of its page, kept whole, whose head it can compare with its own (`buildOf`, `isSameCode`) to swap in data or reload.
+Answer `{ census: true }` on the supplied port with the generation the window runs. On `{ page: html }`, compare the new head with the current build using `buildOf` and `isSameCode`. The app can swap data in place or reload changed code.

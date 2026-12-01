@@ -5,7 +5,7 @@ export default props =>
 
 # Intl elements
 
-Elements that format what's in them for whoever's reading, with the browser's own `Intl`: dates and times, relative times, numbers, plurals, lists, and names of languages and regions. Each is its own import, and its attributes are the `Intl` formatter's options, dashed.
+Use these elements to format values with the reader’s locale. Import the elements you use. Their dashed attributes correspond to native `Intl` options.
 
 ```ts
 import "bruh/components/intl/date-time"
@@ -14,7 +14,7 @@ import "bruh/components/intl/number"
 
 ## Locales
 
-Each formats in the first locale it can of its `locales` attribute, then the reader's: a `?language=` or `?locale=` in the URL, the language picker's choice, and the browser's languages, in that order. They follow changes to any of them, as `userLanguages` (`bruh/components/intl/utils`) does.
+The element tries its `locales` first, then the URL’s `?language=` or `?locale=`, the language picker, and the browser’s languages. Change the picker to see the examples below update.
 
 ```html live
 <bruh-language-picker languages="en-US fr es zh-Hans ar"></bruh-language-picker>
@@ -30,7 +30,7 @@ Each formats in the first locale it can of its `locales` attribute, then the rea
 <bruh-date-time date="2026-12-01T17:00:00Z" end-date="2026-12-01T18:15:00Z" hour="numeric" minute="2-digit" time-zone="America/New_York"></bruh-date-time>
 ```
 
-`<bruh-relative-time>` says how long ago a date was, or how soon it will be, as of `now` or of when it renders. It keeps no clock of its own, so a page that wants it to move on gives it a `now` that does, like a [sampled](/time/#sampling) clock:
+`<bruh-relative-time>` compares `date` to `now`, defaulting to render time. For a moving display, bind `now` to a [sampled clock](/time/#sampling).
 
 ```html live
 <bruh-relative-time date="2026-11-29T12:00:00Z" now="2026-11-30T12:00:00Z" numeric="auto"></bruh-relative-time>
